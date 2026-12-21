@@ -5,7 +5,6 @@ import { account, api, belongsToOther, isSignedIn, signIn, signOut, startSession
 import { disablePush, enablePush, pushEnabled, pushSupported } from '../push.js';
 
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
-const BUILD_TIME = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : '';
 
 export function settingsPage(container) {
   container.onDataChange = () => settingsPage(container);
@@ -139,7 +138,6 @@ export function settingsPage(container) {
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6.5 6.5h11M6.5 17.5h11M6 12h12"/><rect x="2" y="6" width="4" height="12" rx="1.5"/><rect x="18" y="6" width="4" height="12" rx="1.5"/></svg>
       </div>
       <p>FitCoach${APP_VERSION ? ` v${escapeHtml(APP_VERSION)}` : ''}</p>
-      ${BUILD_TIME ? `<p>Released ${new Date(BUILD_TIME).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}</p>` : ''}
     </div>
 
     <input type="file" id="import-file-input" accept=".json,application/json" class="hidden">

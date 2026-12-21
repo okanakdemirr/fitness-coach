@@ -96,6 +96,9 @@ Each page module in `src/pages/` exports a single function (e.g., `dashboardPage
 ### Sync
 `localStorage` is what the app reads; `sync.js` compares each template/workout with a hash of what the server last had, so code that edits data does not report changes. The active workout is merged set by set (`mergeSession`). When data changes remotely, the current page's `content.onDataChange` runs; pages set it if they can redraw safely. Prescribed values (type, rep range, duration, rest, note) live in `exercise.plan` with the server's field names; use `pickPlan()` to build one. The server stores kilograms. Body weight, height, own exercises, reminders, coach notes and settings sync as small `kind:key` records (`RECORD_KINDS` in `syncFormat.js`, `KINDS` in `server/src/api.js`); the weight unit stays per device. When adding a kind, deploy the server before the app; devices then fetch everything once more by themselves (`kinds` in the sync state). A template's `notes` is advice shown while training; a workout's `notes` is what the user wrote about it.
 
+### Updates
+The opening screen (inline in `index.html`) looks for a new service worker before the app is shown, reloads once if there is one, and opens anyway when offline or slow. After that the page never reloads by itself: `main.js` offers a found update with a toast, and not during a workout. Settings shows when the running version was built.
+
 ### Theming
 Dark/light themes controlled by `data-theme` on `<html>` (`theme.js`; the "system" setting follows `prefers-color-scheme`). Design tokens live in `src/styles/main.css` and are mirrored in the inline critical CSS in `index.html` — keep them in sync. Use `--accent` for filled surfaces (with `--on-accent` text) and `--accent-ink` for accent-colored text, strokes and charts, since the light theme needs a darker ink for contrast.
 

@@ -14,6 +14,7 @@ import { statsPage } from './pages/stats.js';
 import { settingsPage } from './pages/settings.js';
 import { weightPage } from './pages/weight.js';
 import { initFloatingTimer } from './floatingTimer.js';
+import { store } from './store.js';
 import { initSync } from './sync.js';
 import { refreshPush } from './push.js';
 import { showToast } from './utils.js';
@@ -42,6 +43,7 @@ startRouter();
 
 // Signal to the self-healing script that JS loaded and rendered successfully
 window.__FITCOACH_LOADED = true;
+window.fitcoachSplash?.loaded();
 
 // Clean up cache-bust query param from self-healing recovery if present
 if (window.location.search.includes('_fc=')) {
@@ -155,11 +157,29 @@ function showIOSInstallBanner() {
   banner.querySelector('#ios-dismiss').addEventListener('click', () => dismissBanner(banner));
 }
 
-// Check for service worker updates periodically
+// The opening screen in index.html updates the app at launch. An app that stays open looks for
+// a new version when it comes back to the screen, and offers it without interrupting.
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.ready.then((registration) => {
-    setInterval(() => registration.update(), 60 * 60 * 1000);
-  });
-  // Note: controllerchange auto-reload is handled by the inline script in
-  // index.html so it works even when this module fails to load.
+  const CHECK_EVERY = 5 * 60 * 1000;
+  let lastCheck = Date.now();
+  let offered = 0;
+
+  const offerUpdate = () => {
+    if (!window.fitcoachUpdateReady || store.getActiveWorkout() || Date.now() - offered < CHECK_EVERY) return;
+    offered = Date.now();
+    showToast('A new version is ready', 'success', {
+      duration: 10000,
+      action: { label: 'Update', onClick: () => window.fitcoachSplash.reload() }
+    });
+  };
+  const check = () => {
+    if (document.visibilityState !== 'visible') return;
+    offerUpdate();
+    if (Date.now() - lastCheck < CHECK_EVERY) return;
+    lastCheck = Date.now();
+    navigator.serviceWorker.getRegistration().then(r => r?.update()).catch(() => { /* offline */ });
+  };
+  window.addEventListener('fitcoach:update', offerUpdate);
+  document.addEventListener('visibilitychange', check);
+  setInterval(check, 60 * 60 * 1000);
 }

@@ -77,6 +77,15 @@ html {
   overscroll-behavior: none;
 }
 
+/* The installed app on iOS: after the keyboard closes, WebKit keeps the window one status bar
+   too short (bug 300523) unless the page is at least as tall as the screen. Everything fixed to
+   the bottom would float, and nothing is painted below it. dvh does not work here: it shrinks too. */
+@media (display-mode: standalone) {
+  html {
+    min-height: 100vh;
+  }
+}
+
 body {
   font-family: var(--font);
   font-size: 15px;
@@ -189,7 +198,7 @@ body.has-floating-timer #page-content {
 /* ===== BOTTOM NAV ===== */
 #bottom-nav {
   position: fixed;
-  bottom: calc(0px - var(--bottom-gap, 0px));
+  bottom: 0;
   left: 0;
   right: 0;
   z-index: 100;
@@ -348,7 +357,7 @@ body.has-floating-timer #page-content {
   width: 100%;
   max-width: 560px;
   max-height: 88vh;
-  max-height: 88dvh;
+  max-height: min(88dvh, 100%);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   border: 1px solid var(--border);
   border-bottom: none;

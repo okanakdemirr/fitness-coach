@@ -1,7 +1,7 @@
 import { store } from '../store.js';
 import {
   showToast, escapeHtml, formatDate, formatShortDate, todayStr, parseDecimal, confirmDialog,
-  formatNumber, toDateStr, addDays, promptDialog
+  formatNumber, toDateStr, addDays, promptDialog, plural
 } from '../utils.js';
 import { lineChart } from '../charts.js';
 import { progressTabs } from './history.js';
@@ -11,8 +11,9 @@ let range = 30; // days shown in the chart; 0 = all
 export function weightPage(container) {
   render(container);
   container.onDataChange = () => {
-    // Do not wipe a value that is being typed
-    if (!container.querySelector('#weight-input')?.value) render(container);
+    // Do not wipe a value that is being typed, or close the keyboard just opened for it
+    const input = container.querySelector('#weight-input');
+    if (!input?.value && document.activeElement !== input) render(container);
   };
 }
 
@@ -105,7 +106,7 @@ function render(container) {
     ${stats.length > 0 ? `
       <div class="section-header">
         <h2 class="section-title">History</h2>
-        <span class="section-meta">${stats.length} entries</span>
+        <span class="section-meta">${plural(stats.length, 'entry', 'entries')}</span>
       </div>
       <div class="list-card">
         ${stats.map((s, i) => {
@@ -151,6 +152,8 @@ function render(container) {
   container.querySelector('#weight-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const weightInput = container.querySelector('#weight-input');
+    // Close the keyboard before the redraw below removes the field it belongs to
+    document.activeElement?.blur();
     const weight = parseDecimal(weightInput.value);
     const date = container.querySelector('#weight-date').value;
 

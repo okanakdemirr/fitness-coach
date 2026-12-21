@@ -15,6 +15,7 @@ import { settingsPage } from './pages/settings.js';
 import { weightPage } from './pages/weight.js';
 import { initFloatingTimer } from './floatingTimer.js';
 import { store } from './store.js';
+import { initViewport } from './viewport.js';
 import { initSync } from './sync.js';
 import { refreshPush } from './push.js';
 import { showToast } from './utils.js';
@@ -37,6 +38,8 @@ route('/weight', weightPage);
 route('/settings', settingsPage);
 route('/reminders', remindersPage);
 route('/notes', notesPage);
+
+initViewport();
 
 // Start the router
 startRouter();

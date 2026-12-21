@@ -63,6 +63,7 @@ function reloadActive(container) {
   } else {
     container.querySelector('#workout-name-text').textContent = activeWorkout.name || 'Workout';
     if (!typingNotes) container.querySelector('#workout-notes').value = activeWorkout.notes || '';
+    renderPlanNote(container);
     renderExercises(container, store.getSettings());
     if (field) container.querySelector(field)?.focus({ preventScroll: true });
   }
@@ -300,6 +301,7 @@ function renderActiveWorkout(container) {
     </div>
     <div class="progress-bar mb-16" aria-hidden="true"><div class="progress-fill" id="workout-progress"></div></div>
 
+    <div id="plan-note"></div>
     <div id="exercises-list"></div>
 
     <button class="add-exercise-btn" id="btn-add-exercise">
@@ -315,6 +317,7 @@ function renderActiveWorkout(container) {
     <button class="btn btn-ghost-danger btn-block" id="btn-discard">Discard workout</button>
   `;
 
+  renderPlanNote(container);
   renderExercises(container, settings);
   // Delegated once on the list container, which survives re-renders
   bindExerciseEvents(container, container.querySelector('#exercises-list'), settings);
@@ -359,6 +362,19 @@ function renderActiveWorkout(container) {
     activeWorkout.notes = e.target.value;
     saveActive();
   });
+}
+
+// Advice for the whole workout, from its template. Long text is cut to a few lines until tapped.
+function renderPlanNote(container) {
+  const slot = container.querySelector('#plan-note');
+  const text = store.getTemplates().find(t => t.id === activeWorkout.templateId)?.notes || '';
+  const current = slot.querySelector('.plan-note');
+  if ((current?.textContent || '') === text) return; // keep it expanded
+  slot.innerHTML = text ? `<button class="plan-note" aria-expanded="false">${escapeHtml(text)}</button>` : '';
+  const note = slot.querySelector('.plan-note');
+  if (!note) return;
+  if (note.scrollHeight <= note.clientHeight) note.disabled = true;
+  note.addEventListener('click', () => note.setAttribute('aria-expanded', note.getAttribute('aria-expanded') !== 'true'));
 }
 
 function discardActive() {
@@ -949,6 +965,7 @@ function startElapsedTimer(container) {
 function showTemplateEditor(container, existing = null) {
   container.onDataChange = null;
   let name = existing?.name || '';
+  let notes = existing?.notes || '';
   const toItem = (ex) => {
     const reps = ex.targetReps || 10;
     return {
@@ -974,6 +991,11 @@ function showTemplateEditor(container, existing = null) {
       <div class="input-group">
         <label class="input-label" for="tpl-name">Template name</label>
         <input type="text" class="input" id="tpl-name" placeholder="e.g. Push Day" maxlength="100" value="${escapeHtml(name)}" autocomplete="off">
+      </div>
+
+      <div class="input-group">
+        <label class="input-label" for="tpl-notes">Workout note</label>
+        <textarea class="input" id="tpl-notes" rows="3" maxlength="2000" placeholder="Shown at the top while you train">${escapeHtml(notes)}</textarea>
       </div>
 
       <div id="tpl-exercises-list">
@@ -1021,6 +1043,7 @@ function showTemplateEditor(container, existing = null) {
 
     const nameInput = container.querySelector('#tpl-name');
     nameInput.addEventListener('input', () => { name = nameInput.value; });
+    container.querySelector('#tpl-notes').addEventListener('input', (e) => { notes = e.target.value; });
 
     container.querySelector('#tpl-cancel').addEventListener('click', () => renderWorkoutStart(container));
 
@@ -1080,6 +1103,7 @@ function showTemplateEditor(container, existing = null) {
         ...existing,
         id: existing?.id || generateId('t_'),
         name: finalName,
+        notes: notes.trim(),
         exercises: items.map(ex => ({
           name: ex.name,
           category: ex.category,

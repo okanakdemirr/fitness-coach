@@ -160,3 +160,34 @@ test('chat logs weight and height, and manages reminders', async () => {
   const ana = await connect('ana');
   assert.equal((await ana.call('get_body')).structuredContent.height_cm, null);
 });
+
+test('workout notes show on the card and survive an edit that leaves them out', async () => {
+  const { call } = await connect('ana');
+  const plan = { name: 'Noted', exercises: [{ name: 'Row', reps_min: 8, reps_max: 10 }] };
+  const shown = async () => (await call('show_workout', { workout_name: 'Noted' })).structuredContent.notes;
+  await call('save_workout', { ...plan, notes: 'Leave 2 reps in reserve' });
+  await call('save_workout', plan);
+  assert.equal(await shown(), 'Leave 2 reps in reserve');
+  const started = (await call('start_workout', { workout_name: 'Noted' })).structuredContent;
+  assert.deepEqual([started.status, started.notes], ['active', 'Leave 2 reps in reserve']);
+  await call('finish_workout', { notes: 'Felt easy' });
+  assert.equal(await shown(), 'Leave 2 reps in reserve');
+  await call('save_workout', { ...plan, notes: '' });
+  assert.ok(!await shown());
+});
+
+test('coach notes are saved, updated and deleted for one user only', async () => {
+  const ana = await connect('ana');
+  const ben = await connect('ben');
+  const { notes } = (await ana.call('save_coach_notes', { notes: [{ text: 'Knee: no deep squats' }, { text: 'Goal: 80 kg bench' }] })).structuredContent;
+  assert.equal(notes.length, 2);
+  const knee = notes.find((n) => n.text.startsWith('Knee'));
+  await ana.call('save_coach_notes', { notes: [{ id: knee.id, text: 'Knee is fine again' }] });
+  const texts = (await ana.call('get_coach_notes')).structuredContent.notes.map((n) => n.text).sort();
+  assert.deepEqual(texts, ['Goal: 80 kg bench', 'Knee is fine again']);
+  assert.deepEqual((await ben.call('get_coach_notes')).structuredContent.notes, []);
+  assert.equal((await ben.call('save_coach_notes', { notes: [{ id: knee.id, text: 'x' }] })).isError, true);
+  assert.equal((await ben.call('delete_coach_notes', { ids: [knee.id] })).isError, true);
+  assert.equal((await ana.call('save_coach_notes', { notes: Array.from({ length: 49 }, (_, i) => ({ text: `n${i}` })) })).isError, true);
+  assert.equal((await ana.call('delete_coach_notes', { ids: notes.map((n) => n.id) })).structuredContent.notes.length, 0);
+});

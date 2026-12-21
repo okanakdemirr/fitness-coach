@@ -65,6 +65,7 @@ src/
     tools.js                # Plate/1RM/BMI calculators, percentage table, stopwatch
     weight.js               # Body weight tracking + chart
     settings.js             # App configuration + data management
+    notes.js                # Coach notes (injuries, limits, goals), also read by assistants
     reminders.js            # Meal and other reminders, sent by the server as notifications
   styles/
     main.css                # Design tokens (CSS variables), layout, reset, modal/toast
@@ -93,7 +94,7 @@ Hash-based SPA router (`src/router.js`). Routes are registered in `main.js` via 
 Each page module in `src/pages/` exports a single function (e.g., `dashboardPage`, `workoutPage`). The function receives a container DOM element, builds the UI via `innerHTML` and DOM APIs, attaches event listeners, and returns a cleanup function if needed.
 
 ### Sync
-`localStorage` is what the app reads; `sync.js` compares each template/workout with a hash of what the server last had, so code that edits data does not report changes. The active workout is merged set by set (`mergeSession`). When data changes remotely, the current page's `content.onDataChange` runs; pages set it if they can redraw safely. Prescribed values (type, rep range, duration, rest, note) live in `exercise.plan` with the server's field names; use `pickPlan()` to build one. The server stores kilograms. Body weight, height, own exercises, reminders and settings sync as small `kind:key` records (`RECORD_KINDS` in `syncFormat.js`, `KINDS` in `server/src/api.js`); the weight unit stays per device.
+`localStorage` is what the app reads; `sync.js` compares each template/workout with a hash of what the server last had, so code that edits data does not report changes. The active workout is merged set by set (`mergeSession`). When data changes remotely, the current page's `content.onDataChange` runs; pages set it if they can redraw safely. Prescribed values (type, rep range, duration, rest, note) live in `exercise.plan` with the server's field names; use `pickPlan()` to build one. The server stores kilograms. Body weight, height, own exercises, reminders, coach notes and settings sync as small `kind:key` records (`RECORD_KINDS` in `syncFormat.js`, `KINDS` in `server/src/api.js`); the weight unit stays per device. When adding a kind, deploy the server before the app; devices then fetch everything once more by themselves (`kinds` in the sync state). A template's `notes` is advice shown while training; a workout's `notes` is what the user wrote about it.
 
 ### Theming
 Dark/light themes controlled by `data-theme` on `<html>` (`theme.js`; the "system" setting follows `prefers-color-scheme`). Design tokens live in `src/styles/main.css` and are mirrored in the inline critical CSS in `index.html` — keep them in sync. Use `--accent` for filled surfaces (with `--on-accent` text) and `--accent-ink` for accent-colored text, strokes and charts, since the light theme needs a darker ink for contrast.

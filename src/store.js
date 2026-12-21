@@ -152,6 +152,21 @@ export const store = {
     this.set('reminders', this.getReminders().filter(r => r.id !== id));
   },
 
+  // Coach notes: injuries, limits, goals and rules that assistants read too
+  getCoachNotes() {
+    const notes = this.get('coachNotes', []);
+    return Array.isArray(notes) ? notes : [];
+  },
+
+  saveCoachNote(note) {
+    const others = this.getCoachNotes().filter(n => n.id !== note.id);
+    this.set('coachNotes', [...others, note]);
+  },
+
+  deleteCoachNote(id) {
+    this.set('coachNotes', this.getCoachNotes().filter(n => n.id !== id));
+  },
+
   // Custom exercises
   getCustomExercises() {
     const exercises = this.get('customExercises', []);
@@ -257,6 +272,7 @@ export const store = {
       bodyStats: this.getBodyStats(),
       customExercises: this.getCustomExercises(),
       reminders: this.getReminders(),
+      coachNotes: this.getCoachNotes(),
       height: this.get('height'),
       settings: this.getSettings()
     };
@@ -302,6 +318,11 @@ export const store = {
         .filter(r => isObj(r) && r.id && r.title && /^\d\d:\d\d$/.test(r.time) && Array.isArray(r.weekdays))
         .slice(0, 100));
     }
+    if (Array.isArray(data.coachNotes)) {
+      this.set('coachNotes', data.coachNotes
+        .filter(n => isObj(n) && n.id && typeof n.text === 'string' && n.text && /^\d{4}-\d\d-\d\d$/.test(n.date))
+        .slice(0, 50));
+    }
     if (Number.isFinite(data.height)) this.set('height', data.height);
     if (isObj(data.settings)) {
       const allowed = Object.keys(DEFAULT_SETTINGS);
@@ -321,6 +342,7 @@ export const store = {
     this.set('bodyStats', []);
     this.set('customExercises', []);
     this.set('reminders', []);
+    this.set('coachNotes', []);
     this.set('height', null);
     this.clearActiveWorkout();
   }

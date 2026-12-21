@@ -396,6 +396,32 @@
   color: var(--text-secondary);
 }
 
+.plan-note {
+  display: -webkit-box;
+  width: 100%;
+  margin-bottom: 16px;
+  font-size: 15px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.plan-note[aria-expanded="true"] {
+  display: block;
+}
+
+.coach-note {
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .exercise-done-count {
   font-size: 14px;
   font-weight: 500;

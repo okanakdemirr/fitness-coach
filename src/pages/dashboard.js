@@ -5,9 +5,9 @@ import {
 } from '../utils.js';
 import { renderMuscleMap } from '../muscleMap.js';
 import {
-  calcStreak, calcWeekStreak, thisWeekWorkouts, totalVolume, countCompletedSets, workoutTitle
+  calcWeekStreak, thisWeekWorkouts, totalVolume, countCompletedSets, workoutTitle
 } from '../analytics.js';
-import { startWorkoutFrom, isPlannedToday } from './workout.js';
+import { startWorkoutFrom, isPlannedToday, formatTarget } from './workout.js';
 
 let elapsedInterval = null;
 
@@ -22,7 +22,6 @@ export function dashboardPage(container) {
   const unit = settings.weightUnit;
 
   const weekWorkouts = thisWeekWorkouts(workouts);
-  const streak = calcStreak(workouts);
   const weekStreak = calcWeekStreak(workouts, goal);
   const weekVolume = totalVolume(weekWorkouts);
   const latestWeight = store.getBodyStats()[0] || null;
@@ -30,8 +29,8 @@ export function dashboardPage(container) {
 
   container.innerHTML = `
     <header class="dash-header">
-      <p class="dash-date">${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</p>
-      <h1 class="dash-greeting">${getGreeting()}</h1>
+      <h1 class="dash-greeting">Today</h1>
+      <p class="dash-date">${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</p>
     </header>
 
     ${activeWorkout ? `
@@ -41,17 +40,21 @@ export function dashboardPage(container) {
           <span class="hero-elapsed tabular" id="active-elapsed"></span>
         </div>
         <div class="hero-title">${escapeHtml(activeWorkout.name || 'Workout')}</div>
-        <div class="hero-sub">${plural((activeWorkout.exercises || []).length, 'exercise')} · ${countCompletedSets(activeWorkout)} sets done</div>
+        <div class="hero-sub">${plural((activeWorkout.exercises || []).length, 'exercise')}, ${countCompletedSets(activeWorkout)} sets done</div>
         <span class="btn btn-primary btn-block mt-16">Resume workout</span>
       </a>
     ` : `
       <div class="hero-card mb-16">
-        <div class="hero-title">${planned ? escapeHtml(planned.name) : weekWorkouts.length >= goal ? 'Goal smashed this week' : 'Ready to train?'}</div>
-        <div class="hero-sub">${planned ? `Planned for today · ${plural(planned.exercises.length, 'exercise')}` : weekWorkouts.length >= goal
-          ? 'Every extra session is a bonus.'
+        <div class="hero-title">${planned ? escapeHtml(planned.name) : weekWorkouts.length >= goal ? 'Weekly goal reached' : 'Ready to train?'}</div>
+        <div class="hero-sub">${planned ? `Planned for today, ${plural(planned.exercises.length, 'exercise')}` : weekWorkouts.length >= goal
+          ? 'Anything you add now is extra.'
           : `${plural(goal - weekWorkouts.length, 'workout')} left to hit your weekly goal.`}</div>
+        ${planned ? `
+          <ul class="plan-lines">
+            ${planned.exercises.map(ex => `<li>${escapeHtml(ex.name)}<span>${escapeHtml(formatTarget(ex, false))}</span></li>`).join('')}
+          </ul>
+        ` : ''}
         <a href="#/workout" class="btn btn-primary btn-lg btn-block mt-16" id="dash-start">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           Start workout
         </a>
         ${others.length ? `
@@ -64,42 +67,26 @@ export function dashboardPage(container) {
       </div>
     `}
 
-    ${renderWeekCard(workouts, weekWorkouts.length, goal, weekStreak)}
+    ${renderWeekCard(workouts, weekWorkouts.length, goal)}
 
     <div class="stat-grid">
       <a href="#/stats" class="stat-card">
-        <span class="stat-icon" style="--tone:var(--warning)" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.6 1 2.5 2 3 0-3 0-6 1-9.5z"/></svg>
-        </span>
-        <span class="stat-value">${streak}</span>
-        <span class="stat-label">Day streak</span>
+        <span class="stat-value">${weekStreak}</span>
+        <span class="stat-label">Weeks on goal</span>
       </a>
       <a href="#/stats" class="stat-card">
-        <span class="stat-icon" style="--tone:var(--accent-secondary)" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6.5 6.5h11M6.5 17.5h11M6 12h12"/><rect x="2" y="6" width="4" height="12" rx="1.5"/><rect x="18" y="6" width="4" height="12" rx="1.5"/></svg>
-        </span>
-        <span class="stat-value">${workouts.length}</span>
-        <span class="stat-label">Workouts</span>
-      </a>
-      <a href="#/stats" class="stat-card">
-        <span class="stat-icon" style="--tone:var(--accent-ink)" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg>
-        </span>
-        <span class="stat-value">${formatVolume(weekVolume)}</span>
-        <span class="stat-label">Week volume · ${escapeHtml(unit)}</span>
+        <span class="stat-value">${formatVolume(weekVolume)} <small>${escapeHtml(unit)}</small></span>
+        <span class="stat-label">Lifted this week</span>
       </a>
       <a href="#/weight" class="stat-card">
-        <span class="stat-icon" style="--tone:#b18cff" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 7h14l-1.5 13h-11z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg>
-        </span>
-        <span class="stat-value">${latestWeight ? formatNumber(latestWeight.weight) : '—'}</span>
-        <span class="stat-label">${latestWeight ? `Body weight · ${escapeHtml(latestWeight.unit || unit)}` : 'Log body weight'}</span>
+        <span class="stat-value">${latestWeight ? `${formatNumber(latestWeight.weight)} <small>${escapeHtml(latestWeight.unit || unit)}</small>` : '—'}</span>
+        <span class="stat-label">${latestWeight ? 'Body weight' : 'Log body weight'}</span>
       </a>
     </div>
 
-    <div id="muscle-map-container"></div>
-
     ${renderRecent(workouts, unit)}
+
+    <div id="muscle-map-container" class="mt-24"></div>
   `;
 
   if (planned) {
@@ -138,18 +125,7 @@ export function dashboardPage(container) {
   return () => clearInterval(elapsedInterval);
 }
 
-function getGreeting() {
-  const hour = new Date().getHours();
-  if (hour < 5) return 'Up late? 🌙';
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
-}
-
-function renderWeekCard(workouts, done, goal, weekStreak) {
-  const pct = Math.min(1, done / goal);
-  const r = 26;
-  const circ = 2 * Math.PI * r;
+function renderWeekCard(workouts, done, goal) {
   const today = todayStr();
   const monday = startOfWeek();
   const dates = new Set(workouts.map(w => w.date));
@@ -157,23 +133,14 @@ function renderWeekCard(workouts, done, goal, weekStreak) {
 
   return `
     <a href="#/history" class="card week-card mb-16">
-      <div class="week-ring" aria-hidden="true">
-        <svg viewBox="0 0 64 64" width="64" height="64">
-          <circle cx="32" cy="32" r="${r}" class="ring-bg"/>
-          <circle cx="32" cy="32" r="${r}" class="ring-fill ${pct >= 1 ? 'complete' : ''}"
-            stroke-dasharray="${circ}" stroke-dashoffset="${circ * (1 - pct)}" transform="rotate(-90 32 32)"/>
-        </svg>
-        <span class="week-ring-text">${done}<small>/${goal}</small></span>
-      </div>
-      <div class="week-info">
-        <div class="week-title">This week${weekStreak > 1 ? ` <span class="badge badge-warning">${weekStreak} wk streak</span>` : ''}</div>
-        <div class="week-days" aria-label="Workout days this week">
-          ${letters.map((l, i) => {
-            const d = toDateStr(addDays(monday, i));
-            const cls = dates.has(d) ? 'done' : d === today ? 'today' : d > today ? 'future' : '';
-            return `<span class="week-day ${cls}" title="${d}">${l}</span>`;
-          }).join('')}
-        </div>
+      <div class="week-title">This week <span>${done} of ${plural(goal, 'workout')}</span></div>
+      <div class="week-days">
+        ${letters.map((l, i) => {
+          const date = addDays(monday, i);
+          const d = toDateStr(date);
+          const cls = `${dates.has(d) ? 'done' : ''} ${d === today ? 'today' : ''}`;
+          return `<span class="week-day ${cls}">${l}<b>${date.getDate()}</b>${dates.has(d) ? '<span class="sr-only">trained</span>' : ''}</span>`;
+        }).join('')}
       </div>
     </a>
   `;
@@ -198,6 +165,7 @@ function renderRecent(workouts, unit) {
       <h2 class="section-title">Recent workouts</h2>
       <a href="#/history" class="link-btn">See all</a>
     </div>
+    <div class="workout-list">
     ${recent.map(w => `
       <a href="#/history?w=${encodeURIComponent(w.id)}" class="workout-summary-card">
         <div class="workout-summary-header">
@@ -209,10 +177,9 @@ function renderRecent(workouts, unit) {
           <span>${countCompletedSets(w)} sets</span>
           <span>${formatVolume(totalVolume([w]))} ${escapeHtml(unit)}</span>
         </div>
-        <div class="workout-summary-exercises">
-          ${(w.exercises || []).map(ex => `<span class="workout-summary-exercise">${escapeHtml(ex.name)}</span>`).join('')}
-        </div>
+        <div class="workout-summary-exercises">${(w.exercises || []).map(ex => escapeHtml(ex.name)).join(', ')}</div>
       </a>
     `).join('')}
+    </div>
   `;
 }

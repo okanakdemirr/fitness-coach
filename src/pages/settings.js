@@ -131,7 +131,6 @@ export function settingsPage(container) {
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6.5 6.5h11M6.5 17.5h11M6 12h12"/><rect x="2" y="6" width="4" height="12" rx="1.5"/><rect x="18" y="6" width="4" height="12" rx="1.5"/></svg>
       </div>
       <p>FitCoach${APP_VERSION ? ` v${escapeHtml(APP_VERSION)}` : ''}</p>
-      <p class="text-muted">Built with care for your gains</p>
     </div>
 
     <input type="file" id="import-file-input" accept=".json,application/json" class="hidden">

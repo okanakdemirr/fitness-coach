@@ -4,31 +4,31 @@ import { showExerciseProgress } from '../exerciseProgress.js';
 
 const TOOLS = [
   {
-    id: 'plates', name: 'Plate Calculator', desc: 'What to load on each side', tone: 'var(--accent-ink)',
+    id: 'plates', name: 'Plate calculator', desc: 'What to load on each side',
     icon: '<rect x="3" y="7" width="3" height="10" rx="1"/><rect x="6" y="5" width="3" height="14" rx="1"/><path d="M9 12h6"/><rect x="15" y="5" width="3" height="14" rx="1"/><rect x="18" y="7" width="3" height="10" rx="1"/>'
   },
   {
-    id: '1rm', name: '1RM Calculator', desc: 'Estimate your one-rep max', tone: 'var(--accent-secondary)',
+    id: '1rm', name: '1RM calculator', desc: 'Estimate your one-rep max',
     icon: '<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>'
   },
   {
-    id: 'progress', name: 'Exercise Progress', desc: 'Charts for every lift', tone: '#4cc9f0',
+    id: 'progress', name: 'Exercise progress', desc: 'Charts for every lift',
     icon: '<polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/>'
   },
   {
-    id: 'weight', name: 'Body Weight', desc: 'Log and chart your weight', tone: '#b18cff',
+    id: 'weight', name: 'Body weight', desc: 'Log and chart your weight',
     icon: '<path d="M5 7h14l-1.5 13h-11z"/><path d="M9 7a3 3 0 0 1 6 0"/>'
   },
   {
-    id: 'rm-table', name: 'Percentage Table', desc: 'Working weights from a 1RM', tone: 'var(--danger)',
+    id: 'rm-table', name: 'Percentage table', desc: 'Working weights from a 1RM',
     icon: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>'
   },
   {
-    id: 'bmi', name: 'BMI Calculator', desc: 'Body mass index', tone: 'var(--warning)',
+    id: 'bmi', name: 'BMI calculator', desc: 'Body mass index',
     icon: '<circle cx="12" cy="7" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>'
   },
   {
-    id: 'stopwatch', name: 'Stopwatch', desc: 'Count up with laps', tone: '#ff8f5a',
+    id: 'stopwatch', name: 'Stopwatch', desc: 'Count up with laps',
     icon: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6M12 2v3"/>'
   }
 ];
@@ -41,11 +41,14 @@ export function toolsPage(container) {
     <div class="tools-grid">
       ${TOOLS.map(t => `
         <button class="tool-card" data-tool="${t.id}">
-          <span class="tool-icon" style="--tone:${t.tone}" aria-hidden="true">
+          <span class="tool-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${t.icon}</svg>
           </span>
-          <span class="tool-name">${t.name}</span>
-          <span class="tool-desc">${t.desc}</span>
+          <span class="tool-text">
+            <span class="tool-name">${t.name}</span>
+            <span class="tool-desc">${t.desc}</span>
+          </span>
+          <svg class="chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
         </button>
       `).join('')}
     </div>

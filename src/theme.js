@@ -1,7 +1,7 @@
 // Theme handling: 'dark' | 'light' | 'system'
 import { store } from './store.js';
 
-const THEME_COLORS = { dark: '#0b0c10', light: '#f4f5f8' };
+const THEME_COLORS = { dark: '#101211', light: '#f1f3ef' };
 const media = window.matchMedia('(prefers-color-scheme: light)');
 
 function resolveTheme(pref) {

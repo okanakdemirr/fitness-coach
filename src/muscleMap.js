@@ -187,7 +187,7 @@ export function renderMuscleMap(container) {
       <div class="card muscle-map-card">
         <div class="muscle-map-header">
           <span class="card-title">Muscle map</span>
-          <span class="muscle-map-count">${activatedGroups.size} groups hit</span>
+          <span class="muscle-map-count">${activatedGroups.size} muscle groups</span>
         </div>
         <div class="segmented sm mb-16" role="tablist" aria-label="Muscle map period">
           ${[['today', 'Today'], ['week', '7 days'], ['month', '30 days']].map(([id, label]) => `
@@ -199,13 +199,13 @@ export function renderMuscleMap(container) {
             <div class="muscle-map-svg" id="muscle-front">
               ${buildSVG(frontZones())}
             </div>
-            <span class="muscle-map-label">FRONT</span>
+            <span class="muscle-map-label">Front</span>
           </div>
           <div class="muscle-map-view">
             <div class="muscle-map-svg" id="muscle-back">
               ${buildSVG(backZones())}
             </div>
-            <span class="muscle-map-label">BACK</span>
+            <span class="muscle-map-label">Back</span>
           </div>
         </div>
         <div class="muscle-map-legend">

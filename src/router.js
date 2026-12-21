@@ -60,6 +60,8 @@ function resolve() {
     }
   }
 
+  document.body.dataset.page = path;
+
   // Update nav active state and aria-current
   const navPath = NAV_PARENT[path] || path;
   document.querySelectorAll('.nav-item').forEach(item => {

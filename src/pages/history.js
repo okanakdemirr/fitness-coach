@@ -79,6 +79,7 @@ function render(container) {
           <h2 class="section-title">${label}</h2>
           <span class="section-meta">${plural(m.workouts.length, 'workout')}</span>
         </div>
+        <div class="workout-list">
         ${m.workouts.map(w => `
           <button class="workout-summary-card" data-workout-id="${escapeHtml(w.id)}">
             <div class="workout-summary-header">
@@ -90,11 +91,10 @@ function render(container) {
               <span>${countCompletedSets(w)} sets</span>
               <span>${formatVolume(workoutVolume(w))} ${escapeHtml(unit)}</span>
             </div>
-            <div class="workout-summary-exercises">
-              ${(w.exercises || []).map(ex => `<span class="workout-summary-exercise">${escapeHtml(ex.name)}</span>`).join('')}
-            </div>
+            <div class="workout-summary-exercises">${(w.exercises || []).map(ex => escapeHtml(ex.name)).join(', ')}</div>
           </button>
         `).join('')}
+        </div>
       `;
     }).join('')}
   `;

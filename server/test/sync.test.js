@@ -13,7 +13,7 @@ globalThis.window = new EventTarget();
 globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'hidden', getElementById: () => null });
 globalThis.localStorage = memory();
 
-let http, db, users, store, sync, chat, pushed = [], realFetch = globalThis.fetch;
+let notifier, http, db, users, store, sync, chat, pushed = [], realFetch = globalThis.fetch;
 const events = [];
 const plan = { name: 'Full Body A', weekdays: ['tuesday'], exercises: [
   { name: 'Isınma', type: 'timed', duration_seconds: 300, uses_weight: false, sets: 1, rest_seconds: 0 },
@@ -25,7 +25,8 @@ before(async () => {
   http = createServer().listen(0, '127.0.0.1');
   await new Promise((r) => http.once('listening', r));
   const base = `http://127.0.0.1:${http.address().port}`;
-  const { app, notifier } = createApp(db, base, { appOrigins: ['https://app.test'], send: async (sub, payload) => pushed.push(JSON.parse(payload)) });
+  const { app, notifier: created } = createApp(db, base, { appOrigins: ['https://app.test'], send: async (sub, payload) => pushed.push(JSON.parse(payload)) });
+  notifier = created;
   http.on('request', app);
   chat = trainingStore(db, users.ana, notifier.schedule); // what the ChatGPT tools use
   globalThis.fetch = (url, o) => realFetch(String(url).replace(/^https:\/\/fitcoach[^/]+/, base), o);
@@ -188,4 +189,77 @@ test('only the app may call the API from a browser, and only signed in', async (
   assert.equal((await pre('https://app.test')).headers.get('access-control-allow-origin'), 'https://app.test');
   assert.equal((await pre('https://evil.test')).headers.get('access-control-allow-origin'), null);
   assert.equal((await realFetch(`${base}/api/sync`, { method: 'POST' })).status, 401);
+});
+
+test('weight, height, reminders, own exercises and settings reach every device and chat', async () => {
+  await login('home');
+  store.set('bodyStats', []);
+  store.addBodyStat({ date: '2026-12-20', time: '08:00', weight: 80.4, unit: 'kg' });
+  store.set('height', 178);
+  store.saveCustomExercise({ name: 'Sled Push', category: 'legs' });
+  store.saveReminder({ id: 'r1', title: 'Öğle', body: 'Tavuk', time: '13:30', weekdays: ['monday'], enabled: true });
+  store.updateSettings({ weeklyGoal: 5 });
+  await settle('home');
+  assert.equal(chat.getRecord('weight:2026-12-20').weight_kg, 80.4);
+  assert.equal(chat.getRecord('profile').height_cm, 178);
+
+  chat.saveRecord('weight:2026-12-21', { weight_kg: 80.1 });
+  on('fresh'); // reinstalled: only default settings, no history
+  store.updateSettings({ weeklyGoal: 4 });
+  await login('fresh');
+  await settle('fresh');
+  assert.deepEqual(store.getBodyStats().map((s) => [s.date, s.weight]), [['2026-12-21', 80.1], ['2026-12-20', 80.4]]);
+  assert.equal(store.get('height'), 178);
+  assert.equal(store.getSettings().weeklyGoal, 5);
+  assert.equal(store.getReminders()[0].title, 'Öğle');
+  assert.equal(store.getCustomExercises()[0].name, 'Sled Push');
+
+  store.deleteBodyStat('2026-12-20');
+  store.saveReminder({ ...store.getReminders()[0], enabled: false });
+  await settle('fresh');
+  await settle('home');
+  assert.deepEqual(store.getBodyStats().map((s) => s.date), ['2026-12-21']);
+  assert.equal(store.getReminders()[0].enabled, false);
+
+  const rev = () => db.prepare('SELECT rev FROM users WHERE id = ?').get(users.ana).rev;
+  const before = rev();
+  await settle('fresh');
+  await settle('home');
+  assert.equal(rev(), before);
+});
+
+test('a device in pounds keeps its unit and changes no stored weight', async () => {
+  on('pounds');
+  store.updateSettings({ weightUnit: 'lbs' });
+  await login('pounds');
+  await settle('pounds');
+  assert.deepEqual([store.getBodyStats()[0].weight, store.getBodyStats()[0].unit], [176.6, 'lbs']);
+  await settle('home');
+  assert.equal(store.getSettings().weightUnit, 'kg');
+  assert.equal(chat.getRecord('weight:2026-12-21').weight_kg, 80.1);
+});
+
+test('a device synced by the previous app version receives records it has skipped', async () => {
+  await login('old');
+  await settle('old');
+  const { records, ...state } = store.get('sync');
+  store.set('sync', state);
+  store.remove('bodyStats');
+  await settle('old');
+  assert.equal(store.getBodyStats()[0].weight, 80.1);
+});
+
+test('a reminder is sent once, at its local time, on its days', async () => {
+  pushed.length = 0;
+  const at = (iso) => { notifier.remind(new Date(iso)); return new Promise((r) => setTimeout(r, 20)); };
+  chat.saveRecord('reminder:r1', { title: 'Öğle', body: 'Tavuk', time: '13:30', weekdays: ['monday'], enabled: true });
+  await at('2026-12-21T10:29:50Z');
+  assert.equal(pushed.length, 0);
+  await at('2026-12-21T10:30:05Z'); // 13:30 in Istanbul
+  await at('2026-12-21T10:31:05Z');
+  assert.deepEqual(pushed.map((p) => [p.title, p.body]), [['Öğle', 'Tavuk']]);
+  await at('2026-12-22T10:30:05Z'); // Tuesday
+  assert.equal(pushed.length, 1);
+  await at('2026-12-28T10:30:05Z');
+  assert.equal(pushed.length, 2);
 });

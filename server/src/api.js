@@ -32,7 +32,30 @@ const session = z.union([gone, z.object({
   notes: text(5000).optional(), workout_id: id.nullish(), rest_ends_at: z.number().min(0).optional(),
   exercises: z.array(exercise.extend({ logged: z.array(logged).max(200).default([]) })).max(100)
 })]);
-const syncBody = z.object({ since: z.number().int().min(-1), workouts: z.array(z.unknown()).max(5000).default([]), sessions: z.array(z.unknown()).max(20000).default([]) });
+// "kind:key" records; the kind decides what the data must look like
+export const reminder = z.object({
+  title: text(100).min(1), body: text(500).optional(), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  weekdays: z.array(z.enum(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'])).min(1).max(7), enabled: z.boolean().default(true)
+});
+const KINDS = {
+  weight: z.object({ weight_kg: z.number().min(1).max(1000), time: text(5).optional() }),
+  exercise: z.object({ name: text(200).min(1), category: text(30) }),
+  reminder,
+  profile: z.object({ height_cm: z.number().min(50).max(300) }),
+  settings: z.object({
+    theme: text(10), defaultRestTime: count(3600), autoRestTimer: z.boolean(),
+    soundEnabled: z.boolean(), vibrationEnabled: z.boolean(), weeklyGoal: count(7)
+  }).partial()
+};
+const recordId = z.string().max(250).regex(/^(weight:\d{4}-\d\d-\d\d|exercise:.+|reminder:.+|profile|settings)$/);
+const record = z.union([z.object({ id: recordId, deleted: z.literal(true) }), z.object({ id: recordId, data: z.unknown() }).transform((r, ctx) => {
+  const parsed = KINDS[r.id.split(':')[0]].safeParse(r.data);
+  if (parsed.success) return { id: r.id, data: parsed.data };
+  ctx.addIssue({ code: 'custom', message: 'Invalid data' });
+  return z.NEVER;
+})]);
+const syncBody = z.object({ since: z.number().int().min(-1), workouts: z.array(z.unknown()).max(5000).default([]), sessions: z.array(z.unknown()).max(20000).default([]),
+  records: z.array(z.unknown()).max(20000).default([]) });
 const subscription = z.object({
   endpoint: text(1000).refine(isPushEndpoint), keys: z.object({ p256dh: text(200).min(1), auth: text(100).min(1) }), lang: z.enum(['tr', 'en']).default('en')
 });
@@ -57,7 +80,7 @@ export function createApi(db, notifier) {
       return [];
     });
     const store = trainingStore(db, req.device.userId, notifier.schedule);
-    const result = store.sync({ since: body.since, workouts: valid(workout, body.workouts), sessions: valid(session, body.sessions) });
+    const result = store.sync({ since: body.since, workouts: valid(workout, body.workouts), sessions: valid(session, body.sessions), records: valid(record, body.records) });
     if (rejected.length) console.warn('sync rejected', rejected.length, 'records');
     res.json({ ...result, rejected });
   });

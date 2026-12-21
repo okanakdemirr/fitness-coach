@@ -309,7 +309,7 @@ function showBMICalculator(unit) {
   const hIn = el.querySelector('#bmi-height');
   const out = el.querySelector('#bmi-results');
   if (latest) wIn.value = latest.weight;
-  const savedHeight = localStorage.getItem('fitcoach_height');
+  const savedHeight = store.get('height');
   if (savedHeight) hIn.value = savedHeight;
 
   function calc() {
@@ -319,7 +319,7 @@ function showBMICalculator(unit) {
       out.innerHTML = '<p class="tool-hint">Results update as you type.</p>';
       return;
     }
-    localStorage.setItem('fitcoach_height', String(heightCm));
+    if (heightCm >= 100 && heightCm <= 250 && heightCm !== store.get('height')) store.set('height', heightCm);
     if (unit === 'lbs') weight *= 0.453592;
     const bmi = weight / ((heightCm / 100) ** 2);
 

@@ -1,0 +1,9 @@
+[Unit]
+Description=FitCoach database backup
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/apps/fitcoach
+Environment=DB_FILE=%h/apps/fitcoach/data/fitcoach.db
+UMask=0077
+ExecStart=%h/.local/node/bin/node src/backup.js

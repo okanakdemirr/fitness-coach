@@ -7,6 +7,7 @@ import { disablePush, enablePush, pushEnabled, pushSupported } from '../push.js'
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
 
 export function settingsPage(container) {
+  container.onDataChange = () => settingsPage(container);
   const settings = store.getSettings();
   const workouts = store.getWorkouts();
 
@@ -122,7 +123,7 @@ export function settingsPage(container) {
       </button>
     </div>
     <p class="settings-footnote">${isSignedIn()
-      ? 'Workouts and templates are synced to your account. Body weight, custom exercises and settings stay on this device.'
+      ? 'Everything is synced to your account, including body weight, reminders and settings.'
       : 'Everything is stored on this device only. Export a backup regularly so you don\'t lose your history.'}</p>
 
     <div class="app-footer">
@@ -247,7 +248,7 @@ export function settingsPage(container) {
       <div class="modal-header">
         <h3 class="modal-title">Delete all data?</h3>
       </div>
-      <p class="modal-text">This permanently deletes ${workouts.length} workouts, your templates, weight log and custom exercises${isSignedIn() ? ', on <strong>all your devices</strong> and in connected assistants' : ''}. Type <strong>DELETE</strong> to confirm.</p>
+      <p class="modal-text">This permanently deletes ${workouts.length} workouts, your templates, weight log, height, reminders and custom exercises${isSignedIn() ? ', on <strong>all your devices</strong> and in connected assistants' : ''}. Type <strong>DELETE</strong> to confirm.</p>
       <input type="text" class="input mb-16" id="clear-confirm-input" autocomplete="off" autocapitalize="characters" placeholder="DELETE">
       <div class="modal-actions">
         <button class="btn btn-secondary btn-block" data-close>Cancel</button>
@@ -279,7 +280,7 @@ function onSync({ detail }) {
 
 function syncLine() {
   if (syncStatus() === 'offline') return 'Can\'t reach the server. Your changes are saved here and sent later.';
-  return 'Workouts and templates are up to date';
+  return 'Everything is up to date';
 }
 
 function renderAccount(container) {
@@ -290,7 +291,7 @@ function renderAccount(container) {
       <button class="settings-item clickable" id="sign-in">
         <div class="settings-item-text">
           <div class="settings-item-label">Sign in</div>
-          <div class="settings-item-desc">Share workouts with ChatGPT and Claude, and get rest notifications</div>
+          <div class="settings-item-desc">Share your data with ChatGPT and Claude, and get rest and meal notifications</div>
         </div>
         <svg class="chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 6l6 6-6 6"/></svg>
       </button>
@@ -301,7 +302,7 @@ function renderAccount(container) {
 
   // On iPhone, notifications only exist for apps added to the Home Screen
   const pushHint = pushSupported()
-    ? 'When a rest ends, even with the phone locked'
+    ? 'Rest ends and reminders, even with the phone locked'
     : 'Add FitCoach to your Home Screen to use notifications';
   group.innerHTML = `
     <div class="settings-item">
@@ -313,14 +314,21 @@ function renderAccount(container) {
     </div>
     <div class="settings-item">
       <div class="settings-item-text">
-        <div class="settings-item-label">Rest notifications</div>
+        <div class="settings-item-label">Notifications</div>
         <div class="settings-item-desc">${pushHint}</div>
       </div>
       <label class="toggle">
-        <input type="checkbox" id="toggle-push" ${pushEnabled() ? 'checked' : ''} ${pushSupported() ? '' : 'disabled'} aria-label="Rest notifications">
+        <input type="checkbox" id="toggle-push" ${pushEnabled() ? 'checked' : ''} ${pushSupported() ? '' : 'disabled'} aria-label="Notifications">
         <span class="toggle-slider"></span>
       </label>
     </div>
+    <a class="settings-item clickable" href="#/reminders">
+      <div class="settings-item-text">
+        <div class="settings-item-label">Reminders</div>
+        <div class="settings-item-desc">Meals, weigh-ins or anything else at a set time</div>
+      </div>
+      <svg class="chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 6l6 6-6 6"/></svg>
+    </a>
     ${pushEnabled() ? `
       <button class="settings-item clickable" id="push-test">
         <div class="settings-item-text">

@@ -2,6 +2,7 @@ import './styles/main.css';
 import './styles/components.css';
 import './styles/pages.css';
 import { route, startRouter, refreshPage } from './router.js';
+import { remindersPage } from './pages/reminders.js';
 import { applyTheme } from './theme.js';
 import { unlockAudio } from './utils.js';
 import { dashboardPage } from './pages/dashboard.js';
@@ -34,6 +35,7 @@ route('/stats', statsPage);
 route('/tools', toolsPage);
 route('/weight', weightPage);
 route('/settings', settingsPage);
+route('/reminders', remindersPage);
 
 // Start the router
 startRouter();
@@ -59,7 +61,10 @@ window.addEventListener('fitcoach:sync', ({ detail }) => {
   if (detail.finishedElsewhere) showToast('Workout finished on another device');
   if (detail.removedElsewhere) showToast('Workout discarded on another device');
   if (detail.signedOut) showToast('Signed out. Sign in again in Settings to sync.', 'error');
-  if (detail.changed) refreshPage();
+  if (detail.changed) {
+    applyTheme();
+    refreshPage();
+  }
 });
 try {
   initSync();

@@ -1,6 +1,7 @@
 // Web Push: tells the user's devices when a rest is over, also while the phone is locked.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import * as webpush from 'web-push';
+import { localTime } from './db.js';
 
 export function loadVapid(file) {
   if (!existsSync(file)) writeFileSync(file, JSON.stringify(webpush.generateVAPIDKeys()), { mode: 0o600 });
@@ -36,13 +37,13 @@ export function createNotifier(db, { vapid, contact, send }) {
   const post = send ?? ((sub, payload, options) => webpush.sendNotification(sub, payload, options));
   const timers = new Map();
 
-  async function notify(userId, build) {
+  // `ttl`: how many seconds a phone that is offline may still receive it
+  async function notify(userId, build, ttl = 60) {
     const subs = db.prepare('SELECT * FROM push_subs WHERE user_id = ?').all(userId);
     const results = await Promise.all(subs.map(async (s) => {
       try {
-        // Useless after a minute, so do not deliver it late
         await post({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-          JSON.stringify(build(TEXT[s.lang] ?? TEXT.en)), { TTL: 60, urgency: 'high' });
+          JSON.stringify(build(TEXT[s.lang] ?? TEXT.en)), { TTL: ttl, urgency: 'high' });
         return true;
       } catch (e) {
         // 404/410: the app was removed or permission withdrawn
@@ -85,8 +86,26 @@ export function createNotifier(db, { vapid, contact, send }) {
     }, wait).unref());
   }
 
+  // Meal and other daily reminders. A slot is remembered in the database, so a restart never repeats one;
+  // the two minutes of slack cover a restart at the wrong moment.
+  function remind(now = new Date()) {
+    const rows = db.prepare(`SELECT r.user_id, r.id, r.data, u.timezone FROM records r JOIN users u ON u.id = r.user_id
+      WHERE r.id LIKE 'reminder:%' AND NOT r.deleted`).all();
+    for (const row of rows) {
+      const { title, body, time, weekdays, enabled } = JSON.parse(row.data);
+      if (!enabled) continue;
+      const due = [0, 1, 2].map((m) => localTime(row.timezone, new Date(now - m * 60000))).find((t) => t.time === time && weekdays.includes(t.weekday));
+      if (!due) continue;
+      const slot = `${due.date} ${time}`;
+      const fresh = db.prepare(`INSERT INTO reminders_sent (user_id, id, slot) VALUES (?,?,?)
+        ON CONFLICT (user_id, id) DO UPDATE SET slot = excluded.slot WHERE slot <> excluded.slot`).run(row.user_id, row.id, slot).changes;
+      if (fresh) notify(row.user_id, () => ({ title, body, tag: row.id, url: '#/' }), 1800).catch((e) => console.error('push failed:', e.message));
+    }
+  }
+
   return {
     schedule,
+    remind,
     publicKey: vapid?.publicKey,
     test: (userId) => notify(userId, (t) => ({ title: t.test, body: t.testBody, tag: 'test', url: '#/settings' })),
     // Timers live in memory, so pick up running rests after a restart

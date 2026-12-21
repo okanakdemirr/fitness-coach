@@ -57,6 +57,21 @@ function migrate(db) {
       COMMIT;
     `);
   }
+  // v2: small records (body weight, height, own exercises, reminders, settings) as "kind:key"
+  if (user_version < 2) {
+    db.exec(`
+      BEGIN;
+      CREATE TABLE records (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT NOT NULL,
+        data TEXT NOT NULL, rev INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, id)
+      );
+      CREATE TABLE reminders_sent (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT NOT NULL, slot TEXT NOT NULL, PRIMARY KEY (user_id, id)
+      );
+      PRAGMA user_version = 2;
+      COMMIT;
+    `);
+  }
 }
 
 // ---------- users ----------
@@ -83,6 +98,16 @@ export function checkPassword(db, username, password) {
 // ---------- training data (every query is scoped to one user) ----------
 
 // onSessionChange runs after any write to a session, so rest notifications can be rescheduled
+// Date, weekday and time of day where the user lives
+export function localTime(timezone, at = new Date()) {
+  const part = (locale, options) => new Intl.DateTimeFormat(locale, { timeZone: timezone, ...options }).format(at);
+  return {
+    date: part('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }),
+    weekday: part('en', { weekday: 'long' }).toLowerCase(),
+    time: part('en-GB', { hour: '2-digit', minute: '2-digit' })
+  };
+}
+
 export function trainingStore(db, userId, onSessionChange = () => {}) {
   const { timezone } = db.prepare('SELECT timezone FROM users WHERE id = ?').get(userId);
   const nextRev = () => db.prepare('UPDATE users SET rev = rev + 1 WHERE id = ? RETURNING rev').get(userId).rev;
@@ -90,12 +115,12 @@ export function trainingStore(db, userId, onSessionChange = () => {}) {
   const parseSession = (row) => row && {
     id: row.id, name: row.name, date: row.date, started_at: row.started_at, ended_at: row.ended_at, ...JSON.parse(row.data)
   };
+  const parseRecord = (row) => row && { id: row.id, data: JSON.parse(row.data) };
   const sessionData = ({ exercises, notes, rest_ends_at, workout_id }) => JSON.stringify({ exercises, notes, rest_ends_at, workout_id });
 
   const store = {
     today() {
-      const date = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-      const weekday = new Intl.DateTimeFormat('en', { timeZone: timezone, weekday: 'long' }).format(new Date()).toLowerCase();
+      const { date, weekday } = localTime(timezone);
       return { date, weekday };
     },
     listWorkouts: () => db.prepare('SELECT * FROM workouts WHERE user_id = ? AND NOT deleted ORDER BY name').all(userId).map(parse),
@@ -140,16 +165,26 @@ export function trainingStore(db, userId, onSessionChange = () => {}) {
       return found;
     },
 
+    // ---------- small records ----------
+    getRecord: (id) => parseRecord(db.prepare('SELECT * FROM records WHERE user_id = ? AND id = ? AND NOT deleted').get(userId, id))?.data,
+    listRecords: (kind) => db.prepare("SELECT * FROM records WHERE user_id = ? AND id LIKE ? || ':%' AND NOT deleted ORDER BY id DESC").all(userId, kind).map(parseRecord),
+    saveRecord: (id, data) => db.prepare(`INSERT INTO records (user_id, id, data, rev) VALUES (?,?,?,?)
+      ON CONFLICT (user_id, id) DO UPDATE SET data = excluded.data, rev = excluded.rev, deleted = 0`)
+      .run(userId, id, JSON.stringify(data), nextRev()),
+    deleteRecord: (id) => db.prepare('UPDATE records SET deleted = 1, rev = ? WHERE user_id = ? AND id = ? AND NOT deleted')
+      .run(nextRev(), userId, id).changes > 0,
+
     // ---------- device sync ----------
     // Applies a device's changes, then returns everything newer than what it has seen.
     // A record that changed here since then is not overwritten: the device gets the
     // current version back, merges, and sends again.
-    sync({ since, workouts, sessions }) {
+    sync({ since, workouts, sessions, records = [] }) {
       const conflicts = [];
       db.exec('BEGIN IMMEDIATE');
       try {
         for (const w of workouts) if (!applyWorkout(w, since)) conflicts.push(w.id);
         for (const s of sessions) if (!applySession(s, since)) conflicts.push(s.id);
+        for (const r of records) if (!applyRecord(r, since)) conflicts.push(r.id);
         db.exec('COMMIT');
       } catch (e) {
         db.exec('ROLLBACK');
@@ -160,7 +195,8 @@ export function trainingStore(db, userId, onSessionChange = () => {}) {
         .map((row) => row.deleted ? { id: row.id, deleted: true } : read(row));
       return {
         rev: db.prepare('SELECT rev FROM users WHERE id = ?').get(userId).rev,
-        workouts: changed('workouts', parse), sessions: changed('sessions', parseSession), conflicts
+        workouts: changed('workouts', parse), sessions: changed('sessions', parseSession),
+        records: changed('records', parseRecord), conflicts
       };
     }
   };
@@ -171,6 +207,13 @@ export function trainingStore(db, userId, onSessionChange = () => {}) {
     if (row && row.user_id !== userId) throw Object.assign(new Error('Record belongs to another user'), { status: 409 });
     return row;
   };
+
+  function applyRecord({ id, deleted, data }, since) {
+    const row = db.prepare('SELECT rev FROM records WHERE user_id = ? AND id = ?').get(userId, id);
+    if (row && row.rev > since) return false;
+    if (deleted) store.deleteRecord(id); else store.saveRecord(id, data);
+    return true;
+  }
 
   function applyWorkout({ id, deleted, name, ...data }, since) {
     const row = owned('workouts', id);

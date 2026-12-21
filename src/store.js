@@ -137,6 +137,21 @@ export const store = {
     return settings;
   },
 
+  // Reminders, sent by the server as notifications
+  getReminders() {
+    const reminders = this.get('reminders', []);
+    return Array.isArray(reminders) ? reminders : [];
+  },
+
+  saveReminder(reminder) {
+    const others = this.getReminders().filter(r => r.id !== reminder.id);
+    this.set('reminders', [...others, reminder]);
+  },
+
+  deleteReminder(id) {
+    this.set('reminders', this.getReminders().filter(r => r.id !== id));
+  },
+
   // Custom exercises
   getCustomExercises() {
     const exercises = this.get('customExercises', []);
@@ -241,6 +256,8 @@ export const store = {
       templates: this.getTemplates(),
       bodyStats: this.getBodyStats(),
       customExercises: this.getCustomExercises(),
+      reminders: this.getReminders(),
+      height: this.get('height'),
       settings: this.getSettings()
     };
   },
@@ -280,6 +297,12 @@ export const store = {
         .slice(0, 1000);
       this.set('customExercises', custom);
     }
+    if (Array.isArray(data.reminders)) {
+      this.set('reminders', data.reminders
+        .filter(r => isObj(r) && r.id && r.title && /^\d\d:\d\d$/.test(r.time) && Array.isArray(r.weekdays))
+        .slice(0, 100));
+    }
+    if (Number.isFinite(data.height)) this.set('height', data.height);
     if (isObj(data.settings)) {
       const allowed = Object.keys(DEFAULT_SETTINGS);
       const clean = {};
@@ -297,6 +320,8 @@ export const store = {
     this.set('templates', []);
     this.set('bodyStats', []);
     this.set('customExercises', []);
+    this.set('reminders', []);
+    this.set('height', null);
     this.clearActiveWorkout();
   }
 };

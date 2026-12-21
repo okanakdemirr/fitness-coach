@@ -67,7 +67,7 @@ export function dashboardPage(container) {
       </div>
     `}
 
-    ${renderWeekCard(workouts, weekWorkouts.length, goal)}
+    ${renderWeekCard(workouts, weekWorkouts.length, goal, templates)}
 
     <div class="stat-grid">
       <a href="#/stats" class="stat-card">
@@ -125,7 +125,9 @@ export function dashboardPage(container) {
   return () => clearInterval(elapsedInterval);
 }
 
-function renderWeekCard(workouts, done, goal) {
+const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+
+function renderWeekCard(workouts, done, goal, templates) {
   const today = todayStr();
   const monday = startOfWeek();
   const dates = new Set(workouts.map(w => w.date));
@@ -142,8 +144,27 @@ function renderWeekCard(workouts, done, goal) {
           return `<span class="week-day ${cls}">${l}<b>${date.getDate()}</b>${dates.has(d) ? '<span class="sr-only">trained</span>' : ''}</span>`;
         }).join('')}
       </div>
+      ${renderSchedule(monday, today, dates, templates)}
     </a>
   `;
+}
+
+// Which workout is planned on which day
+function renderSchedule(monday, today, dates, templates) {
+  const rows = DAYS.flatMap((day, i) => {
+    const names = templates.filter(t => (t.weekdays || []).includes(day)).map(t => t.name);
+    if (!names.length) return [];
+    const date = addDays(monday, i);
+    const d = toDateStr(date);
+    const note = dates.has(d) ? 'Done' : d === today ? 'Today' : '';
+    return `
+      <li class="${d === today ? 'today' : d < today ? 'past' : ''}">
+        <span class="week-plan-day">${date.toLocaleDateString('en-US', { weekday: 'short' })}</span>
+        <span class="week-plan-name">${escapeHtml(names.join(', '))}</span>
+        ${note ? `<span>${note}</span>` : ''}
+      </li>`;
+  });
+  return rows.length ? `<ul class="week-plan">${rows.join('')}</ul>` : '';
 }
 
 function renderRecent(workouts, unit) {

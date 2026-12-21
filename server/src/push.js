@@ -17,19 +17,31 @@ export function isPushEndpoint(endpoint) {
 }
 
 const TEXT = {
-  tr: { rest: 'Dinlenme bitti', test: 'FitCoach bildirimleri açık', testBody: 'Set arası bitince böyle haber vereceğim.', set: 'set', last: 'geçen sefer', done: 'Tüm setler tamam. Antrenmanı bitirebilirsin.' },
-  en: { rest: 'Rest is over', test: 'FitCoach notifications are on', testBody: 'You will hear from me like this when a rest ends.', set: 'set', last: 'last time', done: 'All sets done. You can finish the workout.' }
+  tr: {
+    test: '🔔 Bildirimler açık', testBody: 'Set arası bitince böyle haber vereceğim.',
+    next: (name) => `👉 Sırada: ${name}`, set: (name, n, of) => `💪 ${name}, set ${n}/${of}`, last: (name) => `🔥 Son set: ${name}`,
+    before: 'Geçen sefer', cheers: ['Hadi başla!', 'Yaparsın!', 'Güçlü kal!'],
+    done: '🏁 Tüm setler tamam!', doneBody: 'Harika iş. Kaydetmek için antrenmanı bitir.'
+  },
+  en: {
+    test: '🔔 Notifications are on', testBody: 'You will hear from me like this when a rest ends.',
+    next: (name) => `👉 Next up: ${name}`, set: (name, n, of) => `💪 ${name}, set ${n} of ${of}`, last: (name) => `🔥 Last set: ${name}`,
+    before: 'Last time', cheers: ["Let's go!", "You've got this!", 'Stay strong!'],
+    done: '🏁 All sets done!', doneBody: 'Great work. Finish the workout to save it.'
+  }
 };
 
-// "Bench Press · set 2/3": the exercise already under way, else the first untouched one
-function nextSet(session, t, lastSets) {
+// Names the set to do now: of the exercise already under way, else of the first untouched one
+function restOver(session, t, lastSets) {
   const open = session.exercises.filter((e) => e.logged.length < (e.sets ?? 1));
   const ex = open.find((e) => e.logged.length) ?? open[0];
-  if (!ex) return t.done;
+  if (!ex) return { title: t.done, body: t.doneBody };
   const n = ex.logged.length + 1;
+  const title = n === 1 ? t.next(ex.name) : n === ex.sets ? t.last(ex.name) : t.set(ex.name, n, ex.sets);
   const prev = lastSets.find((s) => s.set === n) ?? lastSets.at(-1);
-  const hint = prev?.reps ? ` · ${t.last} ${prev.weight_kg ? `${prev.weight_kg} kg × ` : ''}${prev.reps}` : '';
-  return `${ex.name} · ${t.set} ${n}/${ex.sets ?? 1}${hint}`;
+  const hint = prev?.reps ? `${t.before} ${prev.weight_kg ? `${prev.weight_kg} kg × ` : ''}${prev.reps}. ` : '';
+  const logged = session.exercises.reduce((sum, e) => sum + e.logged.length, 0);
+  return { title, body: hint + t.cheers[logged % t.cheers.length] };
 }
 
 export function createNotifier(db, { vapid, contact, send }) {
@@ -81,7 +93,7 @@ export function createNotifier(db, { vapid, contact, send }) {
       if (session?.rest_ends_at !== endsAt) return;
       const open = session.exercises.filter((e) => e.logged.length < (e.sets ?? 1));
       const last = lastSets(userId, (open.find((e) => e.logged.length) ?? open[0])?.name);
-      notify(userId, (t) => ({ title: t.rest, body: nextSet(session, t, last), tag: 'rest', url: '#/workout' }))
+      notify(userId, (t) => ({ ...restOver(session, t, last), tag: 'rest', url: '#/workout' }))
         .catch((e) => console.error('push failed:', e.message));
     }, wait).unref());
   }

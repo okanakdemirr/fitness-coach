@@ -173,8 +173,8 @@ test('the end of a rest is pushed once, and a skipped rest is not', async () => 
   store.set('restEndsAt', Date.now() + 700);
   await settle('phone2');
   await new Promise((r) => setTimeout(r, 900));
-  assert.deepEqual(pushed.map((p) => p.title), ['Dinlenme bitti']);
-  assert.match(pushed[0].body, /^Barbell Bench Press · set 2\/2 · geçen sefer 50 kg × 8$/);
+  assert.deepEqual(pushed.map((p) => p.title), ['🔥 Son set: Barbell Bench Press']);
+  assert.match(pushed[0].body, /^Geçen sefer 50 kg × 8\. (Hadi başla|Yaparsın|Güçlü kal)!$/);
   store.set('restEndsAt', Date.now() + 700);
   await settle('phone2');
   store.set('restEndsAt', 0);

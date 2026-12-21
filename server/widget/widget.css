@@ -1,7 +1,8 @@
 :root{color-scheme:light dark;--ink:#151814;--mute:#5d645a;--line:#141a1220;--fill:#b8ec3a;--on:#10140a;--soft:#e9ece6}
 [data-theme=dark]{--ink:#f2f5f0;--mute:#a3aaa0;--line:#ffffff24;--fill:#c6f24e;--on:#0b0c10;--soft:#ffffff14}
 *{box-sizing:border-box}body{margin:0;font:15px system-ui;color:var(--ink);background:transparent}
-main{padding:16px;display:grid;gap:12px}h2{margin:0;font-size:20px}h3{margin:0;font-size:15px}
+/* Space above and below is made of rows, not padding: ChatGPT showed the card without its vertical padding */
+main{padding:0 16px;display:grid;gap:12px}main::before,main::after{content:"";height:8px}main>button{margin-top:4px}h2{margin:0;font-size:20px}h3{margin:0;font-size:15px}
 .mute{color:var(--mute);font-size:13px}.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
 section{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:8px}
 .set{display:grid;grid-template-columns:20px 1fr 1fr 44px;gap:8px;align-items:center}

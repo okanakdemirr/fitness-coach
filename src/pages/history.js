@@ -12,6 +12,7 @@ export function progressTabs(active) {
     <div class="segmented mb-16" role="tablist" aria-label="Progress views">
       <a href="#/history" class="segment ${active === 'history' ? 'active' : ''}" role="tab" aria-selected="${active === 'history'}">History</a>
       <a href="#/stats" class="segment ${active === 'stats' ? 'active' : ''}" role="tab" aria-selected="${active === 'stats'}">Stats</a>
+      <a href="#/weight" class="segment ${active === 'weight' ? 'active' : ''}" role="tab" aria-selected="${active === 'weight'}">Weight</a>
     </div>
   `;
 }

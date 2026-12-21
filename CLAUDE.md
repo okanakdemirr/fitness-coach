@@ -53,17 +53,17 @@ src/
   exerciseProgress.js       # Per-exercise progress sheet (chart, bests, history)
   globalTimer.js            # Global timer state (persists across reloads)
   floatingTimer.js          # Floating timer widget
+  stopwatch.js              # Stopwatch with laps, shown on the Timer page
   muscleMap.js              # SVG muscle map visualization (front/back body views)
   data/
     exercises.js            # Built-in exercise database (81 exercises, 7 categories)
   pages/
     dashboard.js            # Home — start/resume, weekly goal, stats, muscle map, recent workouts
     workout.js              # Workout session, templates (create/edit), rest timer popup
-    timer.js                # Countdown, rest, interval timers
+    timer.js                # Countdown, rest, interval timers, stopwatch
     history.js              # Workout history + calendar heatmap (Progress tab)
     stats.js                # Analytics and charts (Progress tab)
-    tools.js                # Plate/1RM/BMI calculators, percentage table, stopwatch
-    weight.js               # Body weight tracking + chart
+    weight.js               # Body weight tracking + chart (Progress tab)
     settings.js             # App configuration + data management
     notes.js                # Coach notes (injuries, limits, goals), also read by assistants
     reminders.js            # Meal and other reminders, sent by the server as notifications

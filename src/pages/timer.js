@@ -1,6 +1,7 @@
 import { store } from '../store.js';
 import { formatTime, showToast } from '../utils.js';
 import { globalTimer } from '../globalTimer.js';
+import { renderStopwatch, stopwatchRunning } from '../stopwatch.js';
 
 const R = 112;
 const CIRC = 2 * Math.PI * R;
@@ -21,12 +22,13 @@ let intervalSetup = { workTime: 30, restTime: 15, rounds: 8 };
 
 export function timerPage(container) {
   if (globalTimer.isActive) currentMode = globalTimer.mode;
+  else if (stopwatchRunning()) currentMode = 'stopwatch';
   if (restSeconds === null) restSeconds = store.getSettings().defaultRestTime || 90;
 
   container.innerHTML = `
     <header class="page-header"><h1 class="page-title">Timer</h1></header>
-    <div class="segmented mb-16" role="tablist" aria-label="Timer type">
-      ${[['countdown', 'Countdown'], ['rest', 'Rest'], ['interval', 'Interval']].map(([id, label]) => `
+    <div class="segmented four mb-16" role="tablist" aria-label="Timer type">
+      ${[['countdown', 'Countdown'], ['rest', 'Rest'], ['interval', 'Interval'], ['stopwatch', 'Stopwatch']].map(([id, label]) => `
         <button class="segment ${currentMode === id ? 'active' : ''}" data-mode="${id}" role="tab" aria-selected="${currentMode === id}">${label}</button>
       `).join('')}
     </div>
@@ -55,9 +57,24 @@ export function timerPage(container) {
     </div>
 
     <div id="timer-setup"></div>
+    <div id="stopwatch"></div>
   `;
 
   const setupEl = container.querySelector('#timer-setup');
+  let stopDrawing = null;
+
+  function showMode() {
+    const stopwatch = currentMode === 'stopwatch';
+    const stopwatchEl = container.querySelector('#stopwatch');
+    container.querySelector('.timer-stage').classList.toggle('hidden', stopwatch);
+    setupEl.classList.toggle('hidden', stopwatch);
+    stopwatchEl.classList.toggle('hidden', !stopwatch);
+    stopDrawing?.();
+    stopDrawing = stopwatch ? renderStopwatch(stopwatchEl) : null;
+    if (stopwatch) return;
+    renderSetup(setupEl, container);
+    update(container, globalTimer.snapshot());
+  }
 
   container.querySelectorAll('[data-mode]').forEach(tab => {
     tab.addEventListener('click', () => {
@@ -72,8 +89,7 @@ export function timerPage(container) {
         t.classList.toggle('active', on);
         t.setAttribute('aria-selected', on);
       });
-      renderSetup(setupEl, container);
-      update(container, globalTimer.snapshot());
+      showMode();
     });
   });
 
@@ -95,11 +111,15 @@ export function timerPage(container) {
   container.querySelector('#btn-reset').addEventListener('click', () => globalTimer.stop());
   container.querySelector('#btn-add').addEventListener('click', () => globalTimer.addTime(15));
 
-  renderSetup(setupEl, container);
-  update(container, globalTimer.snapshot());
+  showMode();
 
-  const unsubscribe = globalTimer.subscribe((state) => update(container, state));
-  return unsubscribe;
+  const unsubscribe = globalTimer.subscribe((state) => {
+    if (currentMode !== 'stopwatch') update(container, state);
+  });
+  return () => {
+    stopDrawing?.();
+    unsubscribe();
+  };
 }
 
 function idleSeconds() {

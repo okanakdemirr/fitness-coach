@@ -1848,3 +1848,8 @@
   background: var(--danger-dim);
   color: var(--danger);
 }
+
+.reminder-edit {
+  flex: 1;
+  text-align: left;
+}

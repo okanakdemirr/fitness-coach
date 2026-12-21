@@ -1,15 +1,16 @@
-// Keeps templates, the active workout and history in step with the FitCoach server.
+// Keeps everything the app stores (except this device's account and timers) in step with the FitCoach server.
 // localStorage stays the source the app reads; it works offline and catches up later.
 // Changes are found by comparing each record with a hash of what the server last had,
 // so no other code has to report its edits.
-import { store, sortWorkouts } from './store.js';
+import { store, sortWorkouts, DEFAULT_SETTINGS } from './store.js';
 import { globalTimer } from './globalTimer.js';
 import {
-  toServerPlan, fromServerPlan, toServerSession, fromServerSession, mergeSession, hash
+  toServerPlan, fromServerPlan, toServerSession, fromServerSession, mergeSession, hash,
+  RECORD_KINDS, toRecord, settingsRecord
 } from './syncFormat.js';
 
 const API = import.meta.env?.VITE_API_URL || 'https://fitcoach.tail08d4b8.ts.net';
-const SYNCED_KEYS = new Set(['workouts', 'templates', 'activeWorkout', 'restEndsAt']);
+const SYNCED_KEYS = new Set(['workouts', 'templates', 'activeWorkout', 'restEndsAt', 'bodyStats', 'customExercises', 'reminders', 'settings', 'height']);
 const POLL_ACTIVE = 8000;
 const POLL_IDLE = 60000;
 
@@ -23,8 +24,12 @@ export const account = () => store.get('account', null);
 export const isSignedIn = () => Boolean(account()?.token);
 export const syncStatus = () => status;
 
-const emptyState = (userId) => ({ userId, rev: -1, plans: {}, sessions: {}, base: null });
-const loadState = () => store.get('sync', null) || emptyState(account()?.user.id);
+const emptyState = (userId) => ({ userId, rev: -1, plans: {}, sessions: {}, records: {}, base: null });
+const loadState = () => {
+  const state = store.get('sync', null) || emptyState(account()?.user.id);
+  // Synced by a version that did not know records yet: ask for everything once more
+  return state.records ? state : { ...state, records: {}, rev: -1 };
+};
 
 const emit = (detail) => window.dispatchEvent(new CustomEvent('fitcoach:sync', { detail }));
 
@@ -73,6 +78,18 @@ export async function signOut() {
 
 // ===== SYNC =====
 
+const readable = (key) => Array.isArray(store.get(key, null));
+
+function localRecords() {
+  const unit = store.getSettings().weightUnit;
+  const records = Object.entries(RECORD_KINDS).flatMap(([kind, { list }]) =>
+    (readable(list) ? store.get(list) : []).map(item => toRecord(kind, item, unit)));
+  const height = store.get('height');
+  if (height) records.push({ id: 'profile', data: { height_cm: height } });
+  if (store.get('settings')) records.push(settingsRecord(store.getSettings(), DEFAULT_SETTINGS));
+  return new Map(records.map(r => [r.id, r]));
+}
+
 function collect(state) {
   const unit = store.getSettings().weightUnit;
   const active = store.getActiveWorkout();
@@ -81,22 +98,67 @@ function collect(state) {
   if (active) sessions.set(active.id, toServerSession(active, unit, store.get('restEndsAt', 0)));
 
   // A missing or unreadable list must never look like "the user deleted everything"
-  const readable = (key) => Array.isArray(store.get(key, null));
   const diff = (current, known, canDelete) => {
     const changed = [...current.values()].filter(r => known[r.id] !== hash(r));
-    const deleted = canDelete ? Object.keys(known).filter(id => !current.has(id)).map(id => ({ id, deleted: true })) : [];
+    const deleted = canDelete ? Object.keys(known).filter(id => !current.has(id) && (canDelete === true || canDelete(id))).map(id => ({ id, deleted: true })) : [];
     return [...changed, ...deleted];
   };
   return {
     plans: diff(plans, state.plans, readable('templates')),
-    sessions: diff(sessions, state.sessions, readable('workouts'))
+    sessions: diff(sessions, state.sessions, readable('workouts')),
+    records: diff(localRecords(), state.records, (id) => {
+      const kind = RECORD_KINDS[id.split(':')[0]];
+      return kind ? readable(kind.list) : id === 'profile';
+    })
   };
 }
 
-function apply(res, sent) {
-  const state = loadState();
+// Applies weights, own exercises, reminders, height and settings from the server
+function applyRecords(state, incoming, firstSync) {
+  const local = localRecords();
+  const changedKinds = new Set();
+  for (const r of incoming) {
+    const [kind] = r.id.split(':');
+    const key = r.id.slice(kind.length + 1);
+    const mine = local.get(r.id);
+    const known = state.records[r.id];
+    // On the first sync of a device, what is already on the account wins
+    const dirty = mine ? (known ? known !== hash(mine) : !firstSync) : Boolean(known);
+    if (r.deleted) {
+      delete state.records[r.id];
+      if (mine && !dirty) { local.delete(r.id); changedKinds.add(kind); }
+      continue;
+    }
+    // Through the app's own format and back, so the hash matches what this device will compute
+    const spec = RECORD_KINDS[kind];
+    const unit = store.getSettings().weightUnit;
+    const next = spec ? toRecord(kind, spec.fromServer(r.data, key, unit), unit)
+      : kind === 'settings' ? settingsRecord(r.data, DEFAULT_SETTINGS)
+      : { id: r.id, data: { height_cm: r.data.height_cm } };
+    state.records[r.id] = hash(next);
+    if (dirty || (mine && hash(mine) === hash(next))) continue;
+    local.set(r.id, next);
+    changedKinds.add(kind);
+  }
+
+  if (changedKinds.has('settings')) {
+    store.set('settings', { ...store.getSettings(), ...local.get('settings').data });
+  }
+  if (changedKinds.has('profile')) store.set('height', local.get('profile')?.data.height_cm ?? null);
   const unit = store.getSettings().weightUnit;
-  const custom = store.getCustomExercises();
+  for (const [kind, { list, fromServer }] of Object.entries(RECORD_KINDS)) {
+    if (!changedKinds.has(kind)) continue;
+    const items = [...local.values()].filter(r => r.id.startsWith(`${kind}:`))
+      .map(r => fromServer(r.data, r.id.slice(kind.length + 1), unit));
+    if (kind === 'weight') items.sort((a, b) => b.date.localeCompare(a.date));
+    store.set(list, items);
+  }
+  return changedKinds.size > 0;
+}
+
+function apply(res, sent, firstSync) {
+  const state = loadState();
+  applying = true;
   const failed = new Set(res.conflicts);
   const before = { active: store.getActiveWorkout(), rest: store.get('restEndsAt', 0) };
   let changed = false;
@@ -110,6 +172,11 @@ function apply(res, sent) {
   };
   confirm(state.plans, sent.plans);
   confirm(state.sessions, sent.sessions);
+  confirm(state.records, sent.records);
+  const recordsChanged = applyRecords(state, res.records || [], firstSync);
+  // Read after the records, which can change the own exercises
+  const unit = store.getSettings().weightUnit;
+  const custom = store.getCustomExercises();
   const sentActive = sent.sessions.find(s => !s.deleted && !s.ended_at && !failed.has(s.id));
   if (sentActive) state.base = sentActive;
 
@@ -183,7 +250,6 @@ function apply(res, sent) {
   if (state.base && state.base.id !== active?.id && !collectable(state, workouts, unit)) state.base = null;
 
   state.rev = res.rev;
-  applying = true;
   store.set('sync', state);
   if (changed) {
     store.set('templates', [...templates.values()]);
@@ -198,7 +264,7 @@ function apply(res, sent) {
   }
   applying = false;
 
-  if (changed) {
+  if (changed || recordsChanged) {
     emit({
       changed: true,
       finishedElsewhere: Boolean(before.active && !active && workouts.has(before.active.id)),
@@ -213,15 +279,24 @@ function collectable(state, workouts, unit) {
   return Boolean(w) && state.sessions[w.id] !== hash(toServerSession(w, unit));
 }
 
+function pending() {
+  const left = collect(loadState());
+  return left.plans.length + left.sessions.length + left.records.length > 0;
+}
+
 async function run(keepalive) {
   const state = loadState();
   const sent = collect(state);
-  const body = { since: state.rev, workouts: sent.plans, sessions: sent.sessions };
+  const body = { since: state.rev, workouts: sent.plans, sessions: sent.sessions, records: sent.records };
   // Browsers refuse keepalive bodies over 64 KB
   const small = keepalive && JSON.stringify(body).length < 50000;
-  apply(await api('/sync', body, { keepalive: small }), sent);
-  const left = collect(loadState());
-  return left.plans.length + left.sessions.length > 0;
+  const res = await api('/sync', body, { keepalive: small });
+  try {
+    apply(res, sent, state.rev === -1);
+  } finally {
+    applying = false;
+  }
+  return pending();
 }
 
 export function syncNow({ keepalive = false } = {}) {
@@ -281,8 +356,7 @@ export function initSync() {
     if (document.visibilityState === 'visible') { failures = 0; syncNow(); return; }
     // The phone is about to be locked: get the last set out so its rest alert is sent
     if (!isSignedIn()) return;
-    const left = collect(loadState());
-    if (left.plans.length + left.sessions.length) syncNow({ keepalive: true });
+    if (pending()) syncNow({ keepalive: true });
   });
   window.addEventListener('online', () => syncNow());
   syncNow();

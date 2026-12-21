@@ -131,3 +131,32 @@ test('a card URI cached by an assistant before an update still loads', async () 
   const uri = 'ui://fitcoach/workout-00000000.html';
   assert.equal((await client.readResource({ uri })).contents[0].uri, uri);
 });
+
+test('the app icon is public and offered to assistants', async () => {
+  for (const path of ['/icon.png', '/favicon.ico']) {
+    const res = await fetch(base + path);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'image/png');
+  }
+  const { client } = await connect('ana');
+  assert.equal(client.getServerVersion().icons[0].src, `${base}/icon.png`);
+});
+
+test('chat logs weight and height, and manages reminders', async () => {
+  const { call } = await connect('ben');
+  assert.equal((await call('log_body', {})).isError, true);
+  await call('log_body', { weight_kg: 80, date: '2026-01-02' });
+  const saved = (await call('log_body', { weight_kg: 81, height_cm: 180 })).structuredContent;
+  assert.deepEqual([saved.height_cm, saved.bmi, saved.weights.length], [180, 25, 2]);
+  assert.equal((await call('log_body', { weight_kg: 80, date: '2999-01-01' })).isError, true);
+
+  const { reminders } = (await call('save_reminders', { reminders: [
+    { title: 'Akşam', time: '19:30', weekdays: ['monday'] }, { title: 'Öğle', body: 'Tavuk', time: '13:30', weekdays: ['monday'] }] })).structuredContent;
+  assert.deepEqual(reminders.map((r) => r.title), ['Öğle', 'Akşam']);
+  const changed = (await call('save_reminders', { reminders: [{ ...reminders[0], time: '14:00' }] })).structuredContent.reminders;
+  assert.deepEqual([changed.length, changed[0].time], [2, '14:00']);
+  assert.equal((await call('save_reminders', { reminders: [{ id: 'nope', title: 'x', time: '10:00', weekdays: ['monday'] }] })).isError, true);
+  assert.equal((await call('delete_reminders', { ids: changed.map((r) => r.id) })).structuredContent.reminders.length, 0);
+  const ana = await connect('ana');
+  assert.equal((await ana.call('get_body')).structuredContent.height_cm, null);
+});

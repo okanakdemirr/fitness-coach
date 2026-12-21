@@ -153,6 +153,42 @@ export function fromServerSession(s, unit, { local = null, custom = [] } = {}) {
   };
 }
 
+// ===== SMALL RECORDS =====
+// Everything else the app stores, as { id: 'kind:key', data }. `list` is the store key.
+
+export const RECORD_KINDS = {
+  weight: {
+    list: 'bodyStats',
+    key: s => s.date,
+    toServer: (s, unit) => ({ weight_kg: toKg(s.weight, s.unit || unit), ...(s.time && { time: s.time }) }),
+    fromServer: (d, date, unit) => ({ date, time: d.time || '', weight: fromKg(d.weight_kg, unit), unit })
+  },
+  exercise: {
+    list: 'customExercises',
+    key: e => e.name.toLowerCase(),
+    toServer: e => ({ name: e.name, category: e.category }),
+    fromServer: d => ({ name: d.name, category: d.category })
+  },
+  reminder: {
+    list: 'reminders',
+    key: r => r.id,
+    toServer: r => ({ title: r.title, ...(r.body && { body: r.body }), time: r.time, weekdays: r.weekdays, enabled: r.enabled !== false }),
+    fromServer: (d, id) => ({ id, title: d.title, body: d.body || '', time: d.time, weekdays: d.weekdays, enabled: d.enabled !== false })
+  }
+};
+
+export function toRecord(kind, item, unit) {
+  const { key, toServer } = RECORD_KINDS[kind];
+  return { id: `${kind}:${key(item)}`, data: toServer(item, unit) };
+}
+
+// Fixed key order, so equal settings always have an equal hash. The weight unit stays per device:
+// adopting another one would convert, and round, every stored weight.
+export const settingsRecord = (settings, defaults) => ({
+  id: 'settings',
+  data: Object.fromEntries(Object.keys(defaults).filter(k => k !== 'weightUnit').map(k => [k, settings[k] ?? defaults[k]]))
+});
+
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const pick3 = (base, local, remote) => same(local, base) ? remote : local;
 

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { mcpAuthRouter, getOAuthProtectedResourceMetadataUrl } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
@@ -6,6 +7,8 @@ import { createAuth, SCOPE } from './auth.js';
 import { createMcpServer } from './mcp.js';
 import { createApi, cors } from './api.js';
 import { createNotifier } from './push.js';
+
+const ICON = fileURLToPath(new URL('../dist/icon.png', import.meta.url));
 
 export function createApp(db, publicUrl, { appOrigins = [], vapid, send } = {}) {
   const notifier = createNotifier(db, { vapid, contact: publicUrl, send });
@@ -24,6 +27,8 @@ export function createApp(db, publicUrl, { appOrigins = [], vapid, send } = {}) 
     next();
   });
   app.get('/health', (_req, res) => res.json({ ok: true }));
+  app.get(['/icon.png', '/favicon.ico'], (_req, res) =>
+    res.type('png').set('Cache-Control', 'public, max-age=86400').sendFile(ICON));
   app.use('/api', cors(appOrigins));
   app.use(auth.router);
   app.use('/api', auth.requireApp, createApi(db, notifier));
@@ -39,7 +44,7 @@ export function createApp(db, publicUrl, { appOrigins = [], vapid, send } = {}) 
     resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceUrl)
   }));
   app.post('/mcp', express.json({ limit: '256kb' }), async (req, res) => {
-    const server = createMcpServer(db, req.auth.extra.userId, notifier.schedule);
+    const server = createMcpServer(db, req.auth.extra.userId, notifier.schedule, publicUrl);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => { transport.close(); server.close(); });
     await server.connect(transport);

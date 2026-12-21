@@ -1,7 +1,7 @@
 import { store } from '../store.js';
 import {
   showToast, escapeHtml, formatDate, formatShortDate, todayStr, parseDecimal, confirmDialog,
-  formatNumber, toDateStr, addDays
+  formatNumber, toDateStr, addDays, promptDialog
 } from '../utils.js';
 import { lineChart } from '../charts.js';
 
@@ -9,6 +9,10 @@ let range = 30; // days shown in the chart; 0 = all
 
 export function weightPage(container) {
   render(container);
+  container.onDataChange = () => {
+    // Do not wipe a value that is being typed
+    if (!container.querySelector('#weight-input')?.value) render(container);
+  };
 }
 
 function render(container) {
@@ -16,6 +20,9 @@ function render(container) {
   const stats = store.getBodyStats();
   const latest = stats[0] || null;
   const now = new Date();
+  const height = store.get('height');
+  const kg = latest && (unit === 'lbs' ? latest.weight / 2.20462 : latest.weight);
+  const bmi = height && kg ? kg / (height / 100) ** 2 : null;
 
   // Change vs. the closest entry ~7 and ~30 days ago
   const changeSince = (days) => {
@@ -57,6 +64,13 @@ function render(container) {
         </div>
       </div>
     ` : ''}
+
+    <div class="settings-group">
+      <button class="settings-item clickable" id="edit-height">
+        <span class="settings-item-label">Height</span>
+        <span class="text-muted">${height ? `${formatNumber(height)} cm${bmi ? ` · BMI ${formatNumber(bmi, 1)}` : ''}` : 'Add'}</span>
+      </button>
+    </div>
 
     <form class="card weight-log mb-16" id="weight-form">
       <div class="weight-log-row">
@@ -124,6 +138,18 @@ function render(container) {
       </div>
     `}
   `;
+
+  container.querySelector('#edit-height').addEventListener('click', async () => {
+    const value = await promptDialog({ title: 'Height', label: 'Height (cm)', value: height ? String(height) : '', placeholder: '175' });
+    if (value === null) return;
+    const cm = parseDecimal(value);
+    if (!(cm >= 100 && cm <= 250)) {
+      showToast('Enter a height between 100 and 250 cm', 'error');
+      return;
+    }
+    store.set('height', cm);
+    render(container);
+  });
 
   container.querySelector('#weight-form').addEventListener('submit', (e) => {
     e.preventDefault();

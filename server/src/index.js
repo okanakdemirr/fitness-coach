@@ -12,6 +12,9 @@ const { app, cleanup, notifier } = createApp(openDb(DB_FILE), PUBLIC_URL, {
 });
 cleanup();
 notifier.resume();
+setInterval(() => {
+  try { notifier.remind(); } catch (e) { console.error('reminders failed:', e); }
+}, 15000).unref();
 setInterval(cleanup, 60 * 60 * 1000).unref();
 app.listen(Number(PORT), '127.0.0.1', (err) => {
   if (err) throw err;

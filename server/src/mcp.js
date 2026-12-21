@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { trainingStore } from './db.js';
+import { reminder } from './api.js';
 
 const widgetHtml = readFileSync(new URL('../dist/widget.html', import.meta.url), 'utf8');
 // Hosts cache by URI, so the URI changes whenever the widget does
@@ -43,10 +44,14 @@ const annotations = (readOnlyHint, destructiveHint = false, idempotentHint = tru
 const ok = (text, structuredContent) => ({ content: [{ type: 'text', text }], structuredContent });
 const fail = (text) => ({ isError: true, content: [{ type: 'text', text }] });
 
-export function createMcpServer(db, userId, onSessionChange) {
+export function createMcpServer(db, userId, onSessionChange, publicUrl) {
   const store = trainingStore(db, userId, onSessionChange);
-  const server = new McpServer({ name: 'fitcoach', version: '0.1.0' }, {
-    instructions: 'FitCoach stores the signed-in user\'s own workout plans and training log. Weights are kilograms. '
+  const server = new McpServer({
+    name: 'fitcoach', title: 'FitCoach', version: '0.1.0',
+    icons: [{ src: new URL('/icon.png', publicUrl).href, mimeType: 'image/png', sizes: ['512x512'] }]
+  }, {
+    instructions: 'FitCoach stores the signed-in user\'s own workout plans, training log, body weight, height and reminders. Weights are kilograms. '
+      + 'When the user mentions their own current body weight or height, record it with log_body. '
       + 'Use show_workout to display a workout; its card lets the user start, enter weights and time rests without chatting. '
       + 'Only save plans the user asked for or approved.'
   });
@@ -174,6 +179,67 @@ export function createMcpServer(db, userId, onSessionChange) {
   }, async ({ limit }) => {
     const sessions = store.history(limit);
     return ok(JSON.stringify(sessions), { sessions });
+  });
+
+  const body = (limit) => {
+    const weights = store.listRecords('weight').slice(0, limit).map(({ id, data }) => ({ date: id.slice(7), weight_kg: data.weight_kg }));
+    const height_cm = store.getRecord('profile')?.height_cm ?? null;
+    const bmi = height_cm && weights.length ? Math.round(weights[0].weight_kg / (height_cm / 100) ** 2 * 10) / 10 : null;
+    return { height_cm, bmi, weights };
+  };
+
+  server.registerTool('log_body', {
+    title: 'Log body weight or height',
+    description: 'Save the user\'s own body weight and/or height as they state it. One weight per day: logging the same date again corrects it.',
+    inputSchema: {
+      weight_kg: z.number().min(20).max(500).optional(), height_cm: z.number().min(50).max(272).optional(),
+      date: z.iso.date().optional().describe('Day of the weight, YYYY-MM-DD; defaults to today')
+    }, annotations: annotations(false)
+  }, async ({ weight_kg, height_cm, date = store.today().date }) => {
+    if (!weight_kg && !height_cm) return fail('Send weight_kg, height_cm or both.');
+    if (date > store.today().date) return fail('The date is in the future.');
+    if (weight_kg) store.saveRecord(`weight:${date}`, { weight_kg });
+    if (height_cm) store.saveRecord('profile', { height_cm });
+    return ok(`Saved ${[weight_kg && `${weight_kg} kg on ${date}`, height_cm && `height ${height_cm} cm`].filter(Boolean).join(', ')}.`, body(5));
+  });
+
+  server.registerTool('get_body', {
+    title: 'Get body weight and height', description: 'Height, BMI and logged body weights, newest first.',
+    inputSchema: { limit: z.number().int().min(1).max(1000).default(30) }, annotations: annotations(true)
+  }, async ({ limit }) => {
+    const b = body(limit);
+    return ok(JSON.stringify(b), b);
+  });
+
+  const reminders = () => store.listRecords('reminder').map(({ id, data }) => ({ id: id.slice(9), ...data }))
+    .sort((a, b) => a.time.localeCompare(b.time));
+
+  server.registerTool('list_reminders', {
+    title: 'List reminders', description: 'Daily or weekly phone notifications the user has set up, such as meals.',
+    inputSchema: {}, annotations: annotations(true)
+  }, async () => ok(JSON.stringify(reminders()), { reminders: reminders() }));
+
+  server.registerTool('save_reminders', {
+    title: 'Save reminders',
+    description: 'Create phone notifications at a local time on given weekdays, e.g. meals with what to eat in the body. '
+      + 'Send several at once; use one per weekday when the text differs by day. Pass an id from list_reminders to change that reminder. Only create what the user asked for.',
+    inputSchema: { reminders: z.array(reminder.extend({ id: z.string().min(1).max(100).optional() })).min(1).max(60) }, annotations: annotations(false, true)
+  }, async ({ reminders: list }) => {
+    const known = new Set(reminders().map((r) => r.id));
+    const missing = list.find((r) => r.id && !known.has(r.id));
+    if (missing) return fail(`No reminder with id "${missing.id}". Call list_reminders for the ids.`);
+    if (known.size + list.filter((r) => !r.id).length > 100) return fail('At most 100 reminders are allowed.');
+    for (const { id = randomUUID(), ...data } of list) store.saveRecord(`reminder:${id}`, data);
+    const devices = db.prepare('SELECT count(*) n FROM push_subs WHERE user_id = ?').get(userId).n;
+    return ok(`Saved ${list.length} reminder(s).${devices ? '' : ' No device receives notifications yet: the user must turn them on in the FitCoach app under Settings.'}`, { reminders: reminders() });
+  });
+
+  server.registerTool('delete_reminders', {
+    title: 'Delete reminders', description: 'Delete reminders by the ids from list_reminders.',
+    inputSchema: { ids: z.array(z.string().max(100)).min(1).max(100) }, annotations: annotations(false, true)
+  }, async ({ ids }) => {
+    const n = ids.filter((id) => store.deleteRecord(`reminder:${id}`)).length;
+    return n ? ok(`Deleted ${n} reminder(s).`, { reminders: reminders() }) : fail('No reminder has one of those ids.');
   });
 
   return server;

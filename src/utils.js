@@ -168,6 +168,22 @@ export function showToast(message, type = 'success', { action, duration = 3000 }
 
 // ===== MODALS (bottom sheets) =====
 
+// iOS lays the keyboard over the page, so a bottom sheet has to be kept to the part still visible
+function fitOverlay() {
+  const overlay = document.getElementById('modal-overlay');
+  const view = window.visualViewport;
+  if (!overlay) return;
+  const hidden = currentModal && view ? Math.round(window.innerHeight - view.height) : 0;
+  if (hidden < 60) {
+    overlay.style.top = overlay.style.bottom = '';
+    return;
+  }
+  overlay.style.top = `${view.offsetTop}px`;
+  overlay.style.bottom = `${Math.max(0, hidden - view.offsetTop)}px`;
+}
+window.visualViewport?.addEventListener('resize', fitOverlay);
+window.visualViewport?.addEventListener('scroll', fitOverlay);
+
 let currentModal = null; // token of the modal currently open
 let hideTimer = null;
 
@@ -252,6 +268,7 @@ export function showModal(content, { onClose } = {}) {
     }
   };
   currentModal = token;
+  fitOverlay();
 
   let closed = false;
   function close() {
@@ -327,6 +344,7 @@ export function promptDialog({
   value = '',
   placeholder = '',
   confirmText = 'Save',
+  inputMode = 'text',
   maxLength = 100
 }) {
   return new Promise((resolve) => {
@@ -338,7 +356,7 @@ export function promptDialog({
       </div>
       <form id="prompt-form">
         ${label ? `<label class="input-label" for="prompt-input">${escapeHtml(label)}</label>` : ''}
-        <input type="text" class="input mb-16" id="prompt-input" value="${escapeHtml(value)}"
+        <input type="text" class="input mb-16" id="prompt-input" inputmode="${inputMode}" value="${escapeHtml(value)}"
           placeholder="${escapeHtml(placeholder)}" maxlength="${maxLength}" autofocus autocomplete="off">
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary btn-block" data-close>Cancel</button>

@@ -138,7 +138,7 @@ function render(container) {
   `;
 
   container.querySelector('#edit-height').addEventListener('click', async () => {
-    const value = await promptDialog({ title: 'Height', label: 'Height (cm)', value: height ? String(height) : '', placeholder: '175' });
+    const value = await promptDialog({ title: 'Height', label: 'Height (cm)', inputMode: 'decimal', value: height ? String(height) : '', placeholder: '175' });
     if (value === null) return;
     const cm = parseDecimal(value);
     if (!(cm >= 100 && cm <= 250)) {

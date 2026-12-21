@@ -1306,7 +1306,7 @@ input[type="date"].input {
   z-index: 150;
   left: calc(12px + env(safe-area-inset-left, 0px));
   right: calc(12px + env(safe-area-inset-right, 0px));
-  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 12px - var(--bottom-gap, 0px));
+  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 12px);
   max-width: 520px;
   margin: 0 auto;
   display: flex;

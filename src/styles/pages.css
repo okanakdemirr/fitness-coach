@@ -626,7 +626,7 @@
   z-index: 150;
   left: calc(12px + env(safe-area-inset-left, 0px));
   right: calc(12px + env(safe-area-inset-right, 0px));
-  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 10px - var(--bottom-gap, 0px));
+  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 10px);
   max-width: 480px;
   margin: 0 auto;
   overflow: hidden;
@@ -1438,7 +1438,7 @@
 .floating-timer {
   position: fixed;
   z-index: 150;
-  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 10px - var(--bottom-gap, 0px));
+  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 10px);
   left: 50%;
   transform: translateX(-50%);
   display: flex;

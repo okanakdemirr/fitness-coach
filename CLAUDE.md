@@ -53,7 +53,6 @@ src/
   exerciseProgress.js       # Per-exercise progress sheet (chart, bests, history)
   globalTimer.js            # Global timer state (persists across reloads)
   floatingTimer.js          # Floating timer widget
-  viewport.js               # Keeps bottom-fixed elements in place after the iOS keyboard closes (--bottom-gap)
   stopwatch.js              # Stopwatch with laps, shown on the Timer page
   muscleMap.js              # SVG muscle map visualization (front/back body views)
   data/

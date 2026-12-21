@@ -1,0 +1,133 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { createUser, openDb } from '../src/db.js';
+import { createApp } from '../src/app.js';
+import { redirectAllowed } from '../src/auth.js';
+
+const REDIRECT = 'https://chatgpt.com/connector/oauth/abc_123';
+let base, http, db;
+const form = (o) => ({ method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(o) });
+
+before(async () => {
+  db = openDb(':memory:');
+  createUser(db, 'ana', 'ana-password');
+  createUser(db, 'ben', 'ben-password');
+  http = createServer().listen(0, '127.0.0.1');
+  await new Promise((r) => http.once('listening', r));
+  base = `http://127.0.0.1:${http.address().port}`;
+  http.on('request', createApp(db, base).app);
+});
+after(() => http.close());
+
+async function signIn(username, password) {
+  const reg = await (await fetch(`${base}/register`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ redirect_uris: [REDIRECT], token_endpoint_auth_method: 'none' })
+  })).json();
+  const verifier = randomBytes(32).toString('base64url');
+  const q = new URLSearchParams({
+    client_id: reg.client_id, redirect_uri: REDIRECT, response_type: 'code', state: 's1', scope: 'training', resource: `${base}/mcp`,
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256'
+  });
+  const page = await (await fetch(`${base}/authorize?${q}`)).text();
+  const request = page.match(/name="request" value="([^"]+)"/)[1];
+  const res = await fetch(`${base}/login`, form({ request, username, password }));
+  if (res.status !== 302) return { status: res.status };
+  const to = new URL(res.headers.get('location'));
+  assert.equal(to.searchParams.get('state'), 's1');
+  const exchange = (v = verifier) => fetch(`${base}/token`, form({
+    grant_type: 'authorization_code', client_id: reg.client_id, code: to.searchParams.get('code'), code_verifier: v, redirect_uri: REDIRECT, resource: `${base}/mcp`
+  }));
+  return { client_id: reg.client_id, exchange };
+}
+async function connect(user) {
+  const s = await signIn(user, `${user}-password`);
+  const tokens = await (await s.exchange()).json();
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  return { client, tokens, ...s, call: (name, args = {}) => client.callTool({ name, arguments: args }) };
+}
+
+test('unauthenticated calls get a 401 that points to the metadata', async () => {
+  const res = await fetch(`${base}/mcp`, { method: 'POST' });
+  assert.equal(res.status, 401);
+  const url = res.headers.get('www-authenticate').match(/resource_metadata="([^"]+)"/)[1];
+  assert.equal((await (await fetch(url)).json()).resource, `${base}/mcp`);
+});
+
+test('only known assistants can register', async () => {
+  for (const bad of ['https://evil.com/cb', 'https://chatgpt.com.evil.com/connector/oauth/x', 'https://chatgpt.com/other', 'javascript:alert(1)']) assert.equal(redirectAllowed(bad), false, bad);
+  for (const good of [REDIRECT, 'https://claude.ai/api/mcp/auth_callback', 'http://localhost:5123/callback']) assert.equal(redirectAllowed(good), true, good);
+  const res = await fetch(`${base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: ['https://evil.com/cb'] }) });
+  assert.equal(res.status, 400);
+});
+
+test('wrong password and wrong PKCE verifier are refused; codes and refresh tokens work once', async () => {
+  assert.equal((await signIn('ana', 'nope')).status, 401);
+  const s = await signIn('ana', 'ana-password');
+  assert.equal((await s.exchange('x'.repeat(43))).status, 400);
+  const first = await s.exchange();
+  assert.equal(first.status, 200);
+  const { refresh_token } = await first.json();
+  assert.equal((await s.exchange()).status, 400);
+  const refresh = () => fetch(`${base}/token`, form({ grant_type: 'refresh_token', client_id: s.client_id, refresh_token }));
+  assert.equal((await refresh()).status, 200);
+  assert.equal((await refresh()).status, 400);
+});
+
+test('plan, start, log, correct, finish; users stay separate', async () => {
+  const ana = await connect('ana');
+  const ben = await connect('ben');
+  const plan = { name: 'Push', weekdays: [], exercises: [{ name: 'Bench Press', sets: 3, reps_min: 8, reps_max: 10, rest_seconds: 90 }] };
+  assert.ok(!(await ana.call('save_workout', plan)).isError);
+  assert.deepEqual((await ben.call('list_workouts')).structuredContent.workouts, []);
+  assert.equal((await ben.call('start_workout', { workout_name: 'Push' })).isError, true);
+  assert.equal((await ana.call('show_workout')).structuredContent.status, 'rest');
+  assert.equal((await ana.call('show_workout', { workout_name: 'push' })).structuredContent.status, 'planned');
+  assert.equal((await ana.call('start_workout', { workout_name: 'Push' })).structuredContent.status, 'active');
+  await ana.call('log_set', { exercise: 'bench press', set_number: 1, weight_kg: 40, reps: 8 });
+  const v = (await ana.call('log_set', { exercise: 'Bench Press', set_number: 1, weight_kg: 42.5, reps: 9 })).structuredContent;
+  assert.deepEqual(v.exercises[0].logged, [{ set: 1, weight_kg: 42.5, reps: 9 }]);
+  assert.equal((await ben.call('log_set', { exercise: 'Bench Press', set_number: 1, weight_kg: 1, reps: 1 })).isError, true);
+  assert.equal((await ana.call('finish_workout')).structuredContent.sets, 1);
+  assert.equal((await ana.call('get_history')).structuredContent.sessions.length, 1);
+  assert.deepEqual((await ben.call('get_history')).structuredContent.sessions, []);
+  assert.equal((await ana.call('show_workout', { workout_name: 'Push' })).structuredContent.exercises[0].last[0].weight_kg, 42.5);
+});
+
+test('the card resource is served and linked from the tool', async () => {
+  const { client } = await connect('ana');
+  const tool = (await client.listTools()).tools.find((x) => x.name === 'show_workout');
+  const { contents } = await client.readResource({ uri: tool._meta.ui.resourceUri });
+  assert.equal(contents[0].mimeType, 'text/html;profile=mcp-app');
+  assert.match(contents[0].text, /id="root"/);
+});
+
+test('timed and bodyweight exercises; a second device sees the same session and rest', async () => {
+  const mac = await connect('ben');
+  const phone = await connect('ben');
+  const bad = await mac.call('save_workout', { name: 'Bad', exercises: [{ name: 'Plank', type: 'timed' }] });
+  assert.equal(bad.isError, true);
+  await mac.call('save_workout', { name: 'Core', exercises: [
+    { name: 'Warm-up', type: 'timed', duration_seconds: 300, rest_seconds: 0 },
+    { name: 'Dead Bug', sets: 2, reps_min: 8, reps_max: 8, uses_weight: false, rest_seconds: 45 }] });
+  await mac.call('start_workout', { workout_name: 'Core' });
+  assert.equal((await mac.call('log_set', { exercise: 'Warm-up', set_number: 1, reps: 1 })).isError, true);
+  await mac.call('log_set', { exercise: 'Warm-up', set_number: 1, duration_seconds: 290 });
+  assert.equal((await phone.call('show_workout', { workout_name: 'Core' })).structuredContent.rest_remaining, 0);
+  await mac.call('log_set', { exercise: 'Dead Bug', set_number: 1, reps: 8 });
+  const v = (await phone.call('show_workout', { workout_name: 'Core' })).structuredContent;
+  assert.equal(v.status, 'active');
+  assert.deepEqual(v.exercises.map((e) => e.logged), [[{ set: 1, duration_seconds: 290 }], [{ set: 1, reps: 8 }]]);
+  assert.ok(v.rest_remaining > 40 && v.rest_remaining <= 45);
+});
+
+test('a card URI cached by an assistant before an update still loads', async () => {
+  const { client } = await connect('ana');
+  const uri = 'ui://fitcoach/workout-00000000.html';
+  assert.equal((await client.readResource({ uri })).contents[0].uri, uri);
+});

@@ -1,0 +1,25 @@
+{
+  "name": "fitcoach-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.js",
+    "start": "node src/index.js",
+    "test": "node build.js && node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "web-push": "^4.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "esbuild": "^0.28.2"
+  }
+}

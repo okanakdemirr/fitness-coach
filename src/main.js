@@ -1,7 +1,7 @@
 import './styles/main.css';
 import './styles/components.css';
 import './styles/pages.css';
-import { route, startRouter } from './router.js';
+import { route, startRouter, refreshPage } from './router.js';
 import { applyTheme } from './theme.js';
 import { unlockAudio } from './utils.js';
 import { dashboardPage } from './pages/dashboard.js';
@@ -13,6 +13,9 @@ import { settingsPage } from './pages/settings.js';
 import { toolsPage } from './pages/tools.js';
 import { weightPage } from './pages/weight.js';
 import { initFloatingTimer } from './floatingTimer.js';
+import { initSync } from './sync.js';
+import { refreshPush } from './push.js';
+import { showToast } from './utils.js';
 
 // Apply saved theme
 try {
@@ -49,6 +52,20 @@ try {
   initFloatingTimer();
 } catch (err) {
   console.error('Floating timer init failed:', err);
+}
+
+// Changes made in ChatGPT, Claude or on another device show up without a reload
+window.addEventListener('fitcoach:sync', ({ detail }) => {
+  if (detail.finishedElsewhere) showToast('Workout finished on another device');
+  if (detail.removedElsewhere) showToast('Workout discarded on another device');
+  if (detail.signedOut) showToast('Signed out. Sign in again in Settings to sync.', 'error');
+  if (detail.changed) refreshPage();
+});
+try {
+  initSync();
+  refreshPush();
+} catch (err) {
+  console.error('Sync init failed:', err);
 }
 
 // Audio can only start from a user gesture on mobile — unlock it on the

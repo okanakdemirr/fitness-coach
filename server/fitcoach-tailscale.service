@@ -1,0 +1,13 @@
+[Unit]
+Description=Tailscale node for FitCoach (own hostname on port 443)
+After=network-online.target
+
+[Service]
+UMask=0077
+ExecStart=/usr/sbin/tailscaled --tun=userspace-networking --port=0 --statedir=%h/apps/fitcoach-tailscale --socket=%h/apps/fitcoach-tailscale/tailscaled.sock
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

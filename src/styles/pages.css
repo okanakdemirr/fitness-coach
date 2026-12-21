@@ -462,6 +462,13 @@
   color: var(--text-muted);
 }
 
+.exercise-note {
+  padding: 0 12px 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
 .exercise-done-count {
   font-size: 12px;
   font-weight: 800;

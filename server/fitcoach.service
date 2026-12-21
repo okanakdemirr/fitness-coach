@@ -1,0 +1,18 @@
+[Unit]
+Description=FitCoach server (MCP + OAuth)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/apps/fitcoach
+Environment=PUBLIC_URL=https://fitcoach.tail08d4b8.ts.net
+Environment=APP_ORIGINS=https://okanakdemirr.github.io
+Environment=PORT=8095
+Environment=DB_FILE=%h/apps/fitcoach/data/fitcoach.db
+UMask=0077
+ExecStart=%h/.local/node/bin/node src/index.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

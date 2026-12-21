@@ -17,7 +17,20 @@ const LBS_PER_KG = 2.20462;
 // Round to 0.1 so unit conversions don't leave float noise behind
 const round1 = (n) => Math.round(n * 10) / 10;
 
+// Newest first; ties broken by start time
+export const sortWorkouts = (workouts) => workouts.sort((a, b) =>
+  (b.date || '').localeCompare(a.date || '') ||
+  (b.startTime || '').localeCompare(a.startTime || '')
+);
+
+const listeners = new Set();
+
 export const store = {
+  // Called with the key after every write or removal
+  onChange(fn) {
+    listeners.add(fn);
+  },
+
   get(key, defaultValue = null) {
     try {
       const raw = localStorage.getItem(PREFIX + key);
@@ -30,6 +43,7 @@ export const store = {
   set(key, value) {
     try {
       localStorage.setItem(PREFIX + key, JSON.stringify(value));
+      listeners.forEach(fn => fn(key));
       return true;
     } catch (e) {
       console.warn('Storage write failed:', e);
@@ -39,6 +53,7 @@ export const store = {
 
   remove(key) {
     localStorage.removeItem(PREFIX + key);
+    listeners.forEach(fn => fn(key));
   },
 
   // Workout operations
@@ -55,12 +70,7 @@ export const store = {
     } else {
       workouts.push(workout);
     }
-    // Newest first; ties broken by start time
-    workouts.sort((a, b) =>
-      (b.date || '').localeCompare(a.date || '') ||
-      (b.startTime || '').localeCompare(a.startTime || '')
-    );
-    this.set('workouts', workouts);
+    this.set('workouts', sortWorkouts(workouts));
   },
 
   deleteWorkout(id) {

@@ -1,0 +1,85 @@
+// JSON API for the FitCoach app: device sync and push subscriptions.
+import express from 'express';
+import { z } from 'zod';
+import { trainingStore } from './db.js';
+import { isPushEndpoint } from './push.js';
+
+export const cors = (origins) => (req, res, next) => {
+  const { origin } = req.headers;
+  res.vary('Origin');
+  if (origins.includes(origin)) {
+    res.set({ 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Max-Age': '86400' });
+  }
+  if (req.method === 'OPTIONS') return res.status(204).end();
+  next();
+};
+
+const id = z.string().min(1).max(100);
+const text = (max) => z.string().max(max);
+const count = (max) => z.number().int().min(0).max(max);
+const exercise = z.object({
+  name: text(200).min(1), category: text(30).optional(), type: z.enum(['reps', 'timed']).default('reps'), sets: count(200).default(1),
+  reps_min: count(9999).optional(), reps_max: count(9999).optional(), duration_seconds: count(86400).optional(),
+  uses_weight: z.boolean().optional(), rest_seconds: count(3600).optional(), note: text(2000).optional()
+});
+const logged = z.object({ set: count(200), weight_kg: z.number().min(0).max(10000).optional(), reps: count(9999).optional(), duration_seconds: count(86400).optional() });
+const gone = z.object({ id, deleted: z.literal(true) });
+const workout = z.union([gone, z.object({
+  id, name: text(120).min(1), weekdays: z.array(text(9)).max(7).default([]), notes: text(5000).optional(), exercises: z.array(exercise).max(100)
+})]);
+const session = z.union([gone, z.object({
+  id, name: text(200), date: z.string().regex(/^\d{4}-\d\d-\d\d$/), started_at: text(40), ended_at: text(40).nullish(),
+  notes: text(5000).optional(), workout_id: id.nullish(), rest_ends_at: z.number().min(0).optional(),
+  exercises: z.array(exercise.extend({ logged: z.array(logged).max(200).default([]) })).max(100)
+})]);
+const syncBody = z.object({ since: z.number().int().min(-1), workouts: z.array(z.unknown()).max(5000).default([]), sessions: z.array(z.unknown()).max(20000).default([]) });
+const subscription = z.object({
+  endpoint: text(1000).refine(isPushEndpoint), keys: z.object({ p256dh: text(200).min(1), auth: text(100).min(1) }), lang: z.enum(['tr', 'en']).default('en')
+});
+
+export function createApi(db, notifier) {
+  const api = express.Router();
+  api.use(express.json({ limit: '10mb' }));
+  const parse = (schema, req) => {
+    const r = schema.safeParse(req.body);
+    if (!r.success) throw Object.assign(new Error('Invalid request'), { status: 400 });
+    return r.data;
+  };
+
+  api.post('/sync', (req, res) => {
+    const body = parse(syncBody, req);
+    // One malformed record must not block the rest of a device's data
+    const rejected = [];
+    const valid = (schema, list) => list.flatMap((item) => {
+      const r = schema.safeParse(item);
+      if (r.success) return [r.data];
+      rejected.push(String(item?.id));
+      return [];
+    });
+    const store = trainingStore(db, req.device.userId, notifier.schedule);
+    const result = store.sync({ since: body.since, workouts: valid(workout, body.workouts), sessions: valid(session, body.sessions) });
+    if (rejected.length) console.warn('sync rejected', rejected.length, 'records');
+    res.json({ ...result, rejected });
+  });
+
+  api.get('/push/key', (_req, res) => res.json({ key: notifier.publicKey }));
+  api.post('/push/subscribe', (req, res) => {
+    const s = parse(subscription, req);
+    db.prepare(`INSERT INTO push_subs (endpoint, user_id, p256dh, auth, lang) VALUES (?,?,?,?,?)
+      ON CONFLICT (endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth, lang = excluded.lang`)
+      .run(s.endpoint, req.device.userId, s.keys.p256dh, s.keys.auth, s.lang);
+    res.json({ ok: true });
+  });
+  api.post('/push/unsubscribe', (req, res) => {
+    db.prepare('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?').run(String(req.body?.endpoint), req.device.userId);
+    res.json({ ok: true });
+  });
+  // Delayed so the phone can be locked first
+  api.post('/push/test', (req, res) => {
+    setTimeout(() => notifier.test(req.device.userId).catch((e) => console.error('push failed:', e.message)), 5000).unref();
+    res.json({ ok: true });
+  });
+  api.post('/logout', (req, res) => { req.device.signOut(); res.json({ ok: true }); });
+  api.use((_req, res) => res.status(404).json({ error: 'not_found' }));
+  return api;
+}

@@ -1,7 +1,7 @@
 import { store } from '../store.js';
 import {
   formatDate, formatDateFull, formatDuration, showModal, showToast, escapeHtml, parseDecimal,
-  confirmDialog, todayStr, toDateStr, addDays, startOfWeek, formatNumber, formatVolume,
+  confirmDialog, todayStr, toDateStr, addDays, startOfWeek, formatSet, formatVolume,
   capitalize, categoryColor, plural
 } from '../utils.js';
 import { countCompletedSets, workoutVolume, workoutTitle } from '../analytics.js';
@@ -18,6 +18,7 @@ export function progressTabs(active) {
 
 export function historyPage(container) {
   render(container);
+  container.onDataChange = () => render(container);
 
   // Deep link from the dashboard: #/history?w=<id>
   const params = new URLSearchParams(window.location.hash.split('?')[1] || '');
@@ -141,7 +142,7 @@ function showWorkoutDetail(workout, container) {
           </div>
           <div class="session-sets">
             ${(ex.sets || []).map((s, i) => `
-              <span class="set-pill ${s.completed ? '' : 'muted'}"><b>${i + 1}</b> ${s.weight ? `${formatNumber(s.weight)} ${escapeHtml(unit)} × ` : ''}${s.reps || 0}</span>
+              <span class="set-pill ${s.completed ? '' : 'muted'}"><b>${i + 1}</b> ${escapeHtml(formatSet(s, { separator: ' × ', unit }))}</span>
             `).join('')}
           </div>
         </div>
@@ -231,10 +232,11 @@ function showWorkoutDetail(workout, container) {
           ${(ex.sets || []).map((set, setIdx) => `
             <div class="set-row compact ${set.completed ? 'done' : ''}">
               <span class="set-number">${setIdx + 1}</span>
+              ${set.duration ? `<span class="set-duration tabular">${formatSet(set)}</span>` : `
               <input type="text" class="input set-input edit-weight" data-ex="${exIdx}" data-set="${setIdx}"
                 value="${set.weight || ''}" placeholder="0" inputmode="decimal" aria-label="Weight">
               <input type="text" class="input set-input edit-reps" data-ex="${exIdx}" data-set="${setIdx}"
-                value="${set.reps || ''}" placeholder="0" inputmode="numeric" aria-label="Reps">
+                value="${set.reps || ''}" placeholder="0" inputmode="numeric" aria-label="Reps">`}
               <button class="set-check ${set.completed ? 'checked' : ''} edit-completed" data-ex="${exIdx}" data-set="${setIdx}" aria-pressed="${!!set.completed}" aria-label="Completed">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
               </button>
@@ -295,7 +297,7 @@ function showWorkoutDetail(workout, container) {
       btn.addEventListener('click', () => {
         const exIdx = parseInt(btn.dataset.ex, 10);
         const last = editData.exercises[exIdx].sets.at(-1);
-        editData.exercises[exIdx].sets.push({ reps: last?.reps || 0, weight: last?.weight || 0, completed: true });
+        editData.exercises[exIdx].sets.push({ ...last, reps: last?.reps || 0, weight: last?.weight || 0, completed: true });
         renderEdit();
       });
     });

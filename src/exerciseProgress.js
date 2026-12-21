@@ -1,6 +1,6 @@
 // Per-exercise progress sheet (chart, bests, session history)
 import { store } from './store.js';
-import { showModal, escapeHtml, formatNumber, formatShortDate, formatDate, formatVolume, categoryColor } from './utils.js';
+import { showModal, escapeHtml, formatNumber, formatSet, formatTime, formatShortDate, formatDate, formatVolume, categoryColor } from './utils.js';
 import { getExerciseHistory } from './analytics.js';
 import { lineChart } from './charts.js';
 
@@ -82,6 +82,7 @@ export function showExerciseProgress(initialName = null) {
     const bestE1rm = Math.max(...history.map(h => h.e1rm));
     const totalVol = history.reduce((a, h) => a + h.volume, 0);
     const bodyweight = bestWeight === 0;
+    const bestTime = Math.max(...history.flatMap(h => h.sets.map(s => s.duration || 0)));
     if (bodyweight) metric = 'reps';
 
     const chronological = history.slice(0, 20).reverse();
@@ -96,7 +97,7 @@ export function showExerciseProgress(initialName = null) {
 
       <div class="mini-stats mb-16">
         ${bodyweight ? `
-          <div class="mini-stat"><span class="mini-stat-value">${Math.max(...history.map(h => h.maxReps))}</span><span class="mini-stat-label">Best reps</span></div>
+          <div class="mini-stat"><span class="mini-stat-value">${bestTime ? formatTime(bestTime) : Math.max(...history.map(h => h.maxReps))}</span><span class="mini-stat-label">${bestTime ? 'Longest' : 'Best reps'}</span></div>
         ` : `
           <div class="mini-stat"><span class="mini-stat-value">${formatNumber(bestWeight)}</span><span class="mini-stat-label">Best ${escapeHtml(unit)}</span></div>
           <div class="mini-stat"><span class="mini-stat-value">${formatNumber(bestE1rm, 0)}</span><span class="mini-stat-label">Est. 1RM</span></div>
@@ -105,7 +106,7 @@ export function showExerciseProgress(initialName = null) {
         ${bodyweight ? '' : `<div class="mini-stat"><span class="mini-stat-value">${formatVolume(totalVol)}</span><span class="mini-stat-label">Volume</span></div>`}
       </div>
 
-      ${chronological.length >= 2 ? `
+      ${bestTime ? '' : chronological.length >= 2 ? `
         ${bodyweight ? '' : `
           <div class="segmented sm mb-12" role="tablist">
             ${[['e1rm', 'Est. 1RM'], ['weight', 'Top weight'], ['volume', 'Volume']].map(([id, label]) => `
@@ -130,7 +131,7 @@ export function showExerciseProgress(initialName = null) {
               ${h.maxWeight === bestWeight && !bodyweight ? '<span class="badge badge-accent">Best</span>' : ''}
             </div>
             <div class="session-sets">
-              ${h.sets.map(s => `<span class="set-pill">${s.weight ? `${formatNumber(s.weight)}×` : ''}${s.reps || 0}</span>`).join('')}
+              ${h.sets.map(s => `<span class="set-pill">${formatSet(s)}</span>`).join('')}
             </div>
           </div>
         `).join('')}

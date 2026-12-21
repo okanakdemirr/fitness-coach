@@ -36,6 +36,7 @@ function resolve() {
   const handler = routes[path] || routes['/'];
   if (handler) {
     content.innerHTML = '';
+    content.onDataChange = null;
     // Restart the enter animation
     content.classList.remove('page-enter');
     void content.offsetWidth;
@@ -71,6 +72,12 @@ function resolve() {
       item.removeAttribute('aria-current');
     }
   });
+}
+
+// Redraw the current page after its data changed underneath it. A page opts in by
+// setting `content.onDataChange`; pages with a form open simply leave it unset.
+export function refreshPage() {
+  document.getElementById('page-content').onDataChange?.();
 }
 
 export function startRouter() {

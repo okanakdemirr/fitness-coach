@@ -2,12 +2,13 @@ import { store } from '../store.js';
 import {
   generateId, todayStr, showToast, showModal, formatTime, formatDurationMs, formatNumber,
   formatVolume, escapeHtml, parseDecimal, confirmDialog, promptDialog, capitalize,
-  categoryColor, sounds, vibrate, formatDate, plural
+  categoryColor, sounds, vibrate, formatDate, formatSet, plural
 } from '../utils.js';
 import { globalTimer } from '../globalTimer.js';
 import { refreshFloatingTimer } from '../floatingTimer.js';
 import { openExercisePicker, categoryChips } from '../exercisePicker.js';
 import { showExerciseProgress } from '../exerciseProgress.js';
+import { pickPlan } from '../syncFormat.js';
 import {
   getLastPerformance, countCompletedSets, workoutVolume, findNewPRs, defaultWorkoutName
 } from '../analytics.js';
@@ -15,6 +16,7 @@ import {
 let activeWorkout = null;
 let elapsedInterval = null;
 let restTimerUnsubscribe = null;
+let setTimerInterval = null;
 // Previous-session sets per exercise name, cached per render
 let previousCache = new Map();
 
@@ -23,15 +25,65 @@ export function workoutPage(container) {
 
   if (activeWorkout) {
     renderActiveWorkout(container);
+    showRestTimerPopup();
   } else {
     renderWorkoutStart(container);
   }
 
   return () => {
     clearInterval(elapsedInterval);
+    clearInterval(setTimerInterval);
     elapsedInterval = null;
     dismissRestTimer();
   };
+}
+
+// The active workout was changed by ChatGPT, Claude or another device
+function reloadActive(container) {
+  const current = activeWorkout;
+  activeWorkout = store.getActiveWorkout();
+  if (!activeWorkout) {
+    clearInterval(elapsedInterval);
+    clearInterval(setTimerInterval);
+    dismissRestTimer();
+    renderWorkoutStart(container);
+    return;
+  }
+  // Redrawing replaces the inputs, so put the cursor back where it was
+  const focused = document.activeElement;
+  const field = focused?.classList.contains('set-input') &&
+    `.${focused.classList.contains('set-weight') ? 'set-weight' : 'set-reps'}[data-ex="${focused.dataset.ex}"][data-set="${focused.dataset.set}"]`;
+  const typingNotes = focused?.id === 'workout-notes';
+  if (current?.id !== activeWorkout.id) {
+    renderActiveWorkout(container);
+  } else {
+    container.querySelector('#workout-name-text').textContent = activeWorkout.name || 'Workout';
+    if (!typingNotes) container.querySelector('#workout-notes').value = activeWorkout.notes || '';
+    renderExercises(container, store.getSettings());
+    if (field) container.querySelector(field)?.focus({ preventScroll: true });
+  }
+  showRestTimerPopup();
+}
+
+const planOf = (ex) => ex.plan || {};
+const isTimed = (ex) => planOf(ex).type === 'timed';
+const usesWeight = (ex) => planOf(ex).uses_weight !== false;
+
+// "3 × 8-10 · 90s rest", as prescribed by the template
+function formatTarget(ex) {
+  const { duration_seconds, rest_seconds } = planOf(ex);
+  const amount = isTimed(ex) ? formatTime(duration_seconds || 0) : repRange(ex);
+  const sets = ex.sets?.length || ex.targetSets;
+  return [
+    amount && (sets > 1 || !isTimed(ex) ? `${sets} × ${amount}` : amount),
+    rest_seconds ? `${rest_seconds}s rest` : ''
+  ].filter(Boolean).join(' · ');
+}
+
+function repRange(ex) {
+  const { reps_min, reps_max } = planOf(ex);
+  if (!reps_min) return '';
+  return reps_max && reps_max !== reps_min ? `${reps_min}-${reps_max}` : String(reps_min);
 }
 
 // Start a workout from anywhere (dashboard, history "repeat")
@@ -43,9 +95,11 @@ export function startWorkoutFrom({ name, exercises, templateId }) {
     return {
       name: ex.name,
       category: ex.category,
+      ...(ex.plan && { plan: pickPlan(ex.plan) }),
       sets: Array.from({ length: count }, (_, i) => ({
         weight: 0,
-        reps: ex.targetReps || ex.sets?.[i]?.reps || 0,
+        // With a range like 8-10 there is no single number to fill in
+        reps: repRange(ex).includes('-') ? 0 : ex.targetReps || ex.sets?.[i]?.reps || 0,
         completed: false
       }))
     };
@@ -59,8 +113,19 @@ function saveActive() {
 
 // ===== START SCREEN =====
 
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+export function isPlannedToday(template) {
+  return (template.weekdays || []).includes(WEEKDAYS[new Date().getDay()]);
+}
+
 function renderWorkoutStart(container) {
-  const templates = store.getTemplates();
+  container.onDataChange = () => {
+    if (store.getActiveWorkout()) reloadActive(container);
+    else renderWorkoutStart(container);
+  };
+  // Today's plan first, otherwise in saved order
+  const templates = store.getTemplates().sort((a, b) => isPlannedToday(b) - isPlannedToday(a));
   const workouts = store.getWorkouts();
 
   const lastDone = (tpl) => {
@@ -96,8 +161,8 @@ function renderWorkoutStart(container) {
         ${templates.map(t => `
           <div class="template-card" data-template="${escapeHtml(t.id)}">
             <div class="template-card-main">
-              <div class="template-name">${escapeHtml(t.name)}</div>
-              <div class="template-meta">${plural(t.exercises.length, 'exercise')} · ${escapeHtml(lastDone(t))}</div>
+              <div class="template-name">${escapeHtml(t.name)}${isPlannedToday(t) ? ' <span class="badge badge-accent">Today</span>' : ''}</div>
+              <div class="template-meta">${(t.weekdays || []).length ? `${t.weekdays.map(d => escapeHtml(capitalize(d.slice(0, 3)))).join(', ')} · ` : ''}${plural(t.exercises.length, 'exercise')} · ${escapeHtml(lastDone(t))}</div>
               <div class="template-exercises">${t.exercises.map(e => escapeHtml(e.name)).join(' · ')}</div>
             </div>
             <div class="template-actions">
@@ -192,6 +257,7 @@ function startNewWorkout(exercises, name, templateId) {
 // ===== ACTIVE WORKOUT =====
 
 function renderActiveWorkout(container) {
+  container.onDataChange = () => reloadActive(container);
   const settings = store.getSettings();
   const workouts = store.getWorkouts();
   previousCache = new Map();
@@ -236,6 +302,7 @@ function renderActiveWorkout(container) {
   // Delegated once on the list container, which survives re-renders
   bindExerciseEvents(container, container.querySelector('#exercises-list'), settings);
   startElapsedTimer(container);
+  startSetTimers(container, settings);
 
   container.querySelector('#btn-add-exercise').addEventListener('click', () => {
     openExercisePicker({
@@ -281,13 +348,14 @@ function discardActive() {
   store.clearActiveWorkout();
   activeWorkout = null;
   clearInterval(elapsedInterval);
+  clearInterval(setTimerInterval);
   dismissRestTimer();
   if (globalTimer.mode === 'rest') globalTimer.stop();
 }
 
 function formatPrev(set) {
   if (!set) return '—';
-  if (set.weight) return `${formatNumber(set.weight)}×${set.reps || 0}`;
+  if (set.weight || set.duration) return formatSet(set);
   return set.reps ? `${set.reps} reps` : '—';
 }
 
@@ -313,25 +381,30 @@ function renderExercises(container, settings) {
   list.innerHTML = activeWorkout.exercises.map((ex, exIdx) => {
     const prev = previousCache.get(ex.name.toLowerCase()) || null;
     const done = ex.sets.filter(s => s.completed).length;
+    const timed = isTimed(ex);
+    const weighted = usesWeight(ex);
+    const target = ex.plan ? formatTarget(ex) : '';
     return `
     <section class="exercise-block ${done === ex.sets.length && done > 0 ? 'all-done' : ''}" data-exercise="${exIdx}">
       <div class="exercise-block-header">
         <span class="cat-bar" style="background:${categoryColor(ex.category)}" aria-hidden="true"></span>
         <div class="exercise-title-wrap">
           <h3 class="exercise-block-name">${escapeHtml(ex.name)}</h3>
-          <span class="exercise-block-category">${escapeHtml(capitalize(ex.category))}</span>
+          <span class="exercise-block-category">${escapeHtml(target || capitalize(ex.category))}</span>
         </div>
         <span class="exercise-done-count" data-count="${exIdx}">${done}/${ex.sets.length}</span>
         <button class="icon-btn exercise-menu" data-ex="${exIdx}" aria-label="Options for ${escapeHtml(ex.name)}">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
         </button>
       </div>
-      <div class="set-table" role="table" aria-label="${escapeHtml(ex.name)} sets">
+      ${planOf(ex).note ? `<p class="exercise-note">${escapeHtml(planOf(ex).note)}</p>` : ''}
+      <div class="set-table${timed ? ' timed' : weighted ? '' : ' bodyweight'}" role="table" aria-label="${escapeHtml(ex.name)} sets">
         <div class="set-header" role="row">
           <span role="columnheader">Set</span>
           <span role="columnheader">Previous</span>
-          <span role="columnheader">${escapeHtml(unit)}</span>
-          <span role="columnheader">Reps</span>
+          ${timed ? '<span role="columnheader">Time</span>' : `
+          ${weighted ? `<span role="columnheader">${escapeHtml(unit)}</span>` : ''}
+          <span role="columnheader">Reps</span>`}
           <span role="columnheader"><span class="sr-only">Done</span>
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
           </span>
@@ -344,12 +417,15 @@ function renderExercises(container, settings) {
             <span class="set-number">${setIdx + 1}</span>
             <button class="set-prev" data-ex="${exIdx}" data-set="${setIdx}" ${p ? '' : 'disabled'}
               aria-label="${p ? `Use previous: ${formatPrev(p)}` : 'No previous set'}">${formatPrev(p)}</button>
-            <input type="text" class="input set-input set-weight" data-ex="${exIdx}" data-set="${setIdx}"
+            ${timed ? `
+            <button class="btn btn-secondary btn-sm set-timer tabular" data-ex="${exIdx}" data-set="${setIdx}" ${set.completed ? 'disabled' : ''}>${setTimerLabel(ex, set)}</button>
+            ` : `
+            ${weighted ? `<input type="text" class="input set-input set-weight" data-ex="${exIdx}" data-set="${setIdx}"
               value="${set.weight || ''}" placeholder="${p?.weight ? formatNumber(p.weight) : '0'}"
-              inputmode="decimal" autocomplete="off" aria-label="Set ${setIdx + 1} weight">
+              inputmode="decimal" autocomplete="off" aria-label="Set ${setIdx + 1} weight">` : ''}
             <input type="text" class="input set-input set-reps" data-ex="${exIdx}" data-set="${setIdx}"
-              value="${set.reps || ''}" placeholder="${p?.reps || '0'}"
-              inputmode="numeric" autocomplete="off" aria-label="Set ${setIdx + 1} reps">
+              value="${set.reps || ''}" placeholder="${repRange(ex) || p?.reps || '0'}"
+              inputmode="numeric" autocomplete="off" aria-label="Set ${setIdx + 1} reps">`}
             <button class="set-check ${set.completed ? 'checked' : ''}" data-ex="${exIdx}" data-set="${setIdx}"
               aria-pressed="${set.completed}" aria-label="Mark set ${setIdx + 1} done">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
@@ -416,17 +492,36 @@ function bindExerciseEvents(container, list, settings) {
       return;
     }
 
+    const timerBtn = e.target.closest('.set-timer');
+    if (timerBtn) {
+      const [exIdx, setIdx] = getIdx(timerBtn);
+      const exercise = activeWorkout.exercises[exIdx];
+      const set = exercise.sets[setIdx];
+      const left = setTimeLeft(exercise, set);
+      if (set.timerEndsAt) {
+        set.timerLeft = left;
+        delete set.timerEndsAt;
+      } else {
+        set.timerEndsAt = Date.now() + left * 1000;
+        delete set.timerLeft;
+      }
+      saveActive();
+      timerBtn.textContent = setTimerLabel(exercise, set);
+      return;
+    }
+
     const prevBtn = e.target.closest('.set-prev');
     if (prevBtn) {
       const [ex, set] = getIdx(prevBtn);
       const exercise = activeWorkout.exercises[ex];
       const p = previousCache.get(exercise.name.toLowerCase())?.[set];
-      if (!p) return;
+      if (!p || isTimed(exercise)) return;
       exercise.sets[set].weight = p.weight || 0;
       exercise.sets[set].reps = p.reps || 0;
       saveActive();
       const row = list.querySelector(`[data-row="${ex}-${set}"]`);
-      row.querySelector('.set-weight').value = p.weight ? formatNumber(p.weight, 2).replace(/,/g, '') : '';
+      const weightInput = row.querySelector('.set-weight');
+      if (weightInput) weightInput.value = p.weight ? formatNumber(p.weight, 2).replace(/,/g, '') : '';
       row.querySelector('.set-reps').value = p.reps || '';
       return;
     }
@@ -469,10 +564,17 @@ function toggleSet(container, settings, exIdx, setIdx) {
   if (!set) return;
   const row = container.querySelector(`[data-row="${exIdx}-${setIdx}"]`);
 
-  if (!set.completed) {
+  if (!set.completed && isTimed(exercise)) {
+    // Checked off early: the time actually spent; without the timer: the planned time
+    const planned = planOf(exercise).duration_seconds || 0;
+    const started = set.timerEndsAt || set.timerLeft != null;
+    set.duration = started ? Math.max(1, planned - setTimeLeft(exercise, set)) : planned;
+    delete set.timerEndsAt;
+    delete set.timerLeft;
+  } else if (!set.completed) {
     // Fill empty fields from what the placeholders suggest (last session)
     const p = previousCache.get(exercise.name.toLowerCase())?.[setIdx];
-    if (!set.weight && p?.weight) {
+    if (!set.weight && p?.weight && usesWeight(exercise)) {
       set.weight = p.weight;
       row.querySelector('.set-weight').value = formatNumber(p.weight, 2).replace(/,/g, '');
     }
@@ -488,7 +590,14 @@ function toggleSet(container, settings, exIdx, setIdx) {
   }
 
   set.completed = !set.completed;
+  if (!set.completed) delete set.duration;
   saveActive();
+
+  const timerBtn = row.querySelector('.set-timer');
+  if (timerBtn) {
+    timerBtn.disabled = set.completed;
+    timerBtn.textContent = setTimerLabel(exercise, set);
+  }
 
   row.classList.toggle('done', set.completed);
   const btn = row.querySelector('.set-check');
@@ -504,10 +613,41 @@ function toggleSet(container, settings, exIdx, setIdx) {
 
   if (set.completed) {
     vibrate(15);
-    if (settings.autoRestTimer !== false) {
-      showRestTimerPopup(settings.defaultRestTime || 90);
+    const rest = planOf(exercise).rest_seconds ?? (settings.defaultRestTime || 90);
+    if (settings.autoRestTimer !== false && rest > 0) {
+      globalTimer.startRest(rest);
+      showRestTimerPopup();
     }
   }
+}
+
+// ===== TIMED SETS =====
+
+function setTimeLeft(exercise, set) {
+  if (set.timerEndsAt) return Math.max(0, Math.ceil((set.timerEndsAt - Date.now()) / 1000));
+  return set.timerLeft ?? (planOf(exercise).duration_seconds || 0);
+}
+
+function setTimerLabel(exercise, set) {
+  if (set.completed) return formatTime(set.duration || 0);
+  const action = set.timerEndsAt ? 'Pause' : set.timerLeft != null ? 'Resume' : 'Start';
+  return `${action} · ${formatTime(setTimeLeft(exercise, set))}`;
+}
+
+function startSetTimers(container, settings) {
+  clearInterval(setTimerInterval);
+  setTimerInterval = setInterval(() => {
+    activeWorkout?.exercises.forEach((exercise, exIdx) => exercise.sets.forEach((set, setIdx) => {
+      if (!set.timerEndsAt || set.completed) return;
+      if (setTimeLeft(exercise, set) === 0) {
+        toggleSet(container, settings, exIdx, setIdx);
+        sounds.finish();
+        return;
+      }
+      const btn = container.querySelector(`[data-row="${exIdx}-${setIdx}"] .set-timer`);
+      if (btn) btn.textContent = setTimerLabel(exercise, set);
+    }));
+  }, 250);
 }
 
 function updateProgress(container) {
@@ -653,7 +793,7 @@ async function finishWorkout(container) {
       cancelText: 'Keep going',
       danger: true
     });
-    if (ok) {
+    if (ok && activeWorkout) {
       discardActive();
       showToast('Workout discarded');
       renderWorkoutStart(container);
@@ -668,7 +808,8 @@ async function finishWorkout(container) {
       confirmText: 'Finish',
       cancelText: 'Keep going'
     });
-    if (!ok) return;
+    // It may have been finished on another device while the question was open
+    if (!ok || !activeWorkout) return;
   }
 
   const previous = store.getWorkouts();
@@ -740,7 +881,8 @@ async function finishWorkout(container) {
         name: ex.name,
         category: ex.category,
         targetSets: ex.sets.length,
-        targetReps: ex.sets[0]?.reps || 10
+        targetReps: ex.sets[0]?.reps || 10,
+        ...(ex.plan && { plan: ex.plan })
       }))
     });
     showToast('Template saved');
@@ -761,13 +903,20 @@ function startElapsedTimer(container) {
 // ===== TEMPLATE EDITOR =====
 
 function showTemplateEditor(container, existing = null) {
+  container.onDataChange = null;
   let name = existing?.name || '';
-  const items = (existing?.exercises || []).map(ex => ({
-    name: ex.name,
-    category: ex.category,
-    targetSets: ex.targetSets || 3,
-    targetReps: ex.targetReps || 10
-  }));
+  const toItem = (ex) => {
+    const reps = ex.targetReps || 10;
+    return {
+      name: ex.name,
+      category: ex.category,
+      targetSets: ex.targetSets || 3,
+      plan: pickPlan({
+        reps_min: reps, reps_max: reps, rest_seconds: store.getSettings().defaultRestTime, ...ex.plan
+      })
+    };
+  };
+  const items = (existing?.exercises || []).map(toItem);
 
   function render() {
     container.innerHTML = `
@@ -806,8 +955,11 @@ function showTemplateEditor(container, existing = null) {
                 </div>
               </div>
               <div class="tpl-steppers">
-                ${stepper('Sets', 'targetSets', i, ex.targetSets)}
-                ${stepper('Reps', 'targetReps', i, ex.targetReps)}
+                ${stepper('Sets', 'targetSets', i, ex)}
+                ${isTimed(ex)
+                  ? stepper('Time', 'duration_seconds', i, ex.plan)
+                  : stepper('Reps from', 'reps_min', i, ex.plan) + stepper('to', 'reps_max', i, ex.plan)}
+                ${stepper('Rest', 'rest_seconds', i, ex.plan)}
               </div>
             </div>
           </div>
@@ -834,11 +986,7 @@ function showTemplateEditor(container, existing = null) {
         exclude: items.map(e => e.name),
         onPick: (ex) => {
           const prev = getLastPerformance(store.getWorkouts(), ex.name);
-          items.push({
-            ...ex,
-            targetSets: prev?.length || 3,
-            targetReps: prev?.[0]?.reps || 10
-          });
+          items.push(toItem({ ...ex, targetSets: prev?.length, targetReps: prev?.[0]?.reps }));
           render();
         }
       });
@@ -848,9 +996,17 @@ function showTemplateEditor(container, existing = null) {
       btn.addEventListener('click', () => {
         const i = parseInt(btn.dataset.i, 10);
         const field = btn.dataset.field;
-        const max = field === 'targetSets' ? 20 : 100;
-        items[i][field] = Math.max(1, Math.min(max, items[i][field] + parseInt(btn.dataset.step, 10)));
-        btn.closest('.stepper').querySelector('.stepper-value').textContent = items[i][field];
+        const { plan } = items[i];
+        const target = field === 'targetSets' ? items[i] : plan;
+        const { min, max, step } = STEPPERS[field];
+        target[field] = Math.max(min, Math.min(max, (target[field] || 0) + step * parseInt(btn.dataset.step, 10)));
+        // Keep the range valid by moving the other end along
+        if (field === 'reps_min') plan.reps_max = Math.max(plan.reps_max, plan.reps_min);
+        if (field === 'reps_max') plan.reps_min = Math.min(plan.reps_min, plan.reps_max);
+        btn.closest('.tpl-steppers').querySelectorAll('[data-value]').forEach(el => {
+          const f = el.dataset.value;
+          el.textContent = STEPPERS[f].format((f === 'targetSets' ? items[i] : plan)[f] || 0);
+        });
       });
     });
 
@@ -878,13 +1034,15 @@ function showTemplateEditor(container, existing = null) {
         return;
       }
       store.saveTemplate({
+        ...existing,
         id: existing?.id || generateId('t_'),
         name: finalName,
         exercises: items.map(ex => ({
           name: ex.name,
           category: ex.category,
           targetSets: ex.targetSets,
-          targetReps: ex.targetReps
+          targetReps: ex.plan.reps_min || 0,
+          plan: ex.plan
         }))
       });
       showToast(existing ? 'Template updated' : 'Template saved');
@@ -895,12 +1053,20 @@ function showTemplateEditor(container, existing = null) {
   render();
 }
 
-function stepper(label, field, i, value) {
+const STEPPERS = {
+  targetSets: { min: 1, max: 20, step: 1, format: String },
+  reps_min: { min: 1, max: 100, step: 1, format: String },
+  reps_max: { min: 1, max: 100, step: 1, format: String },
+  duration_seconds: { min: 15, max: 7200, step: 15, format: formatTime },
+  rest_seconds: { min: 0, max: 600, step: 15, format: (s) => s ? formatTime(s) : 'Off' }
+};
+
+function stepper(label, field, i, source) {
   return `
     <div class="stepper">
       <span class="stepper-label">${label}</span>
       <button class="stepper-btn" data-step="-1" data-field="${field}" data-i="${i}" aria-label="Decrease ${label.toLowerCase()}">−</button>
-      <span class="stepper-value">${value}</span>
+      <span class="stepper-value" data-value="${field}">${STEPPERS[field].format(source[field] || 0)}</span>
       <button class="stepper-btn" data-step="1" data-field="${field}" data-i="${i}" aria-label="Increase ${label.toLowerCase()}">+</button>
     </div>
   `;
@@ -908,9 +1074,10 @@ function stepper(label, field, i, value) {
 
 // ===== REST TIMER POPUP =====
 
-function showRestTimerPopup(seconds) {
+// Shows the running rest, wherever it was started
+function showRestTimerPopup() {
+  if (!globalTimer.isActive || globalTimer.mode !== 'rest') return;
   dismissRestTimer(true);
-  globalTimer.startRest(seconds);
 
   const popup = document.createElement('div');
   popup.id = 'rest-timer-popup';
@@ -923,7 +1090,7 @@ function showRestTimerPopup(seconds) {
       <button class="rest-adjust" data-adjust="-15" aria-label="Subtract 15 seconds">−15</button>
       <div class="rest-timer-center">
         <span class="rest-timer-title">Rest</span>
-        <span class="rest-timer-time" id="rest-time">${formatTime(seconds)}</span>
+        <span class="rest-timer-time" id="rest-time">${formatTime(globalTimer.timeLeft)}</span>
       </div>
       <button class="rest-adjust" data-adjust="15" aria-label="Add 15 seconds">+15</button>
       <button class="btn btn-primary btn-sm" id="rest-skip">Skip</button>

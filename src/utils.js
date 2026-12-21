@@ -86,6 +86,13 @@ export function formatTime(totalSeconds) {
   return `${pad2(mins)}:${pad2(secs)}`;
 }
 
+// "45×8", "8 reps" or "5:00", for a logged set
+export function formatSet(set, { separator = '×', unit = '' } = {}) {
+  if (set.duration) return formatTime(set.duration);
+  if (set.weight) return `${formatNumber(set.weight)}${unit ? ` ${unit}` : ''}${separator}${set.reps || 0}`;
+  return `${set.reps || 0}`;
+}
+
 export function formatDurationMs(ms) {
   const mins = Math.max(0, Math.round(ms / 60000));
   if (mins < 60) return `${mins}m`;

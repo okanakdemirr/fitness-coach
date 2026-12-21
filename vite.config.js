@@ -52,6 +52,8 @@ export default defineConfig({
         categories: ['fitness', 'health', 'lifestyle']
       },
       workbox: {
+        importScripts: ['push-sw.js'],
+        globIgnores: ['**/push-sw.js'],
         globPatterns: ['**/*.{js,css,html,svg,png,mp3,woff2}'],
         cleanupOutdatedCaches: true,
         skipWaiting: true,

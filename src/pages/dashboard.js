@@ -7,13 +7,17 @@ import { renderMuscleMap } from '../muscleMap.js';
 import {
   calcStreak, calcWeekStreak, thisWeekWorkouts, totalVolume, countCompletedSets, workoutTitle
 } from '../analytics.js';
-import { startWorkoutFrom } from './workout.js';
+import { startWorkoutFrom, isPlannedToday } from './workout.js';
+
+let elapsedInterval = null;
 
 export function dashboardPage(container) {
   const settings = store.getSettings();
   const workouts = store.getWorkouts();
   const activeWorkout = store.getActiveWorkout();
-  const templates = store.getTemplates();
+  const templates = store.getTemplates().sort((a, b) => isPlannedToday(b) - isPlannedToday(a));
+  const planned = templates.find(t => isPlannedToday(t) && !workouts.some(w => w.date === todayStr() && w.templateId === t.id));
+  const others = templates.filter(t => t !== planned);
   const goal = settings.weeklyGoal || 4;
   const unit = settings.weightUnit;
 
@@ -42,17 +46,17 @@ export function dashboardPage(container) {
       </a>
     ` : `
       <div class="hero-card mb-16">
-        <div class="hero-title">${weekWorkouts.length >= goal ? 'Goal smashed this week' : 'Ready to train?'}</div>
-        <div class="hero-sub">${weekWorkouts.length >= goal
+        <div class="hero-title">${planned ? escapeHtml(planned.name) : weekWorkouts.length >= goal ? 'Goal smashed this week' : 'Ready to train?'}</div>
+        <div class="hero-sub">${planned ? `Planned for today · ${plural(planned.exercises.length, 'exercise')}` : weekWorkouts.length >= goal
           ? 'Every extra session is a bonus.'
           : `${plural(goal - weekWorkouts.length, 'workout')} left to hit your weekly goal.`}</div>
         <a href="#/workout" class="btn btn-primary btn-lg btn-block mt-16" id="dash-start">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           Start workout
         </a>
-        ${templates.length ? `
+        ${others.length ? `
           <div class="hero-templates">
-            ${templates.slice(0, 4).map(t => `
+            ${others.slice(0, 4).map(t => `
               <button class="chip quick-template" data-id="${escapeHtml(t.id)}">${escapeHtml(t.name)}</button>
             `).join('')}
           </div>
@@ -98,6 +102,12 @@ export function dashboardPage(container) {
     ${renderRecent(workouts, unit)}
   `;
 
+  if (planned) {
+    container.querySelector('#dash-start')?.addEventListener('click', () => {
+      startWorkoutFrom({ name: planned.name, exercises: planned.exercises, templateId: planned.id });
+    });
+  }
+
   container.querySelectorAll('.quick-template').forEach(btn => {
     btn.addEventListener('click', () => {
       const tpl = templates.find(t => t.id === btn.dataset.id);
@@ -108,7 +118,7 @@ export function dashboardPage(container) {
   });
 
   // Live elapsed time on the resume card
-  let interval = null;
+  clearInterval(elapsedInterval);
   const elapsedEl = container.querySelector('#active-elapsed');
   if (elapsedEl && activeWorkout) {
     const start = new Date(activeWorkout.startTime).getTime();
@@ -117,13 +127,15 @@ export function dashboardPage(container) {
       elapsedEl.textContent = mins < 60 ? `${mins} min` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
     };
     update();
-    interval = setInterval(update, 30000);
+    elapsedInterval = setInterval(update, 30000);
   }
 
   const muscleMapEl = container.querySelector('#muscle-map-container');
   if (muscleMapEl) renderMuscleMap(muscleMapEl);
 
-  return () => clearInterval(interval);
+  container.onDataChange = () => dashboardPage(container);
+
+  return () => clearInterval(elapsedInterval);
 }
 
 function getGreeting() {

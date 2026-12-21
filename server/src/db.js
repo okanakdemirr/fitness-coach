@@ -1,0 +1,218 @@
+import { DatabaseSync } from 'node:sqlite';
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+
+export const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+export const newToken = () => randomBytes(32).toString('base64url');
+
+export function openDb(file) {
+  const db = new DatabaseSync(file);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      salt TEXT NOT NULL, hash TEXT NOT NULL,
+      timezone TEXT NOT NULL DEFAULT 'Europe/Istanbul', created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS oauth_clients (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS oauth_tokens (
+      hash TEXT PRIMARY KEY, kind TEXT NOT NULL, client_id TEXT NOT NULL,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      grant_id TEXT NOT NULL, scopes TEXT NOT NULL, expires_at INTEGER NOT NULL,
+      challenge TEXT, redirect_uri TEXT
+    );
+    CREATE TABLE IF NOT EXISTS workouts (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL COLLATE NOCASE, data TEXT NOT NULL, UNIQUE (user_id, name)
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, date TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, data TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS one_active_session ON sessions(user_id) WHERE ended_at IS NULL;
+    CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions(user_id, started_at);
+  `);
+  migrate(db);
+  return db;
+}
+
+// v1: a per-user revision on every record, so devices can ask "what changed since N",
+// and tombstones instead of deletes, so they learn about removals too.
+function migrate(db) {
+  const { user_version } = db.prepare('PRAGMA user_version').get();
+  if (user_version < 1) {
+    db.exec(`
+      BEGIN;
+      ALTER TABLE users ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE workouts ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE workouts ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE sessions ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE sessions ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE push_subs (
+        endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        p256dh TEXT NOT NULL, auth TEXT NOT NULL, lang TEXT NOT NULL
+      );
+      PRAGMA user_version = 1;
+      COMMIT;
+    `);
+  }
+}
+
+// ---------- users ----------
+
+const hashPassword = (password, salt) => scryptSync(password, salt, 64);
+
+export function createUser(db, username, password, timezone = 'Europe/Istanbul') {
+  new Intl.DateTimeFormat('en', { timeZone: timezone }); // throws on an unknown zone
+  const id = randomUUID();
+  const salt = randomBytes(16).toString('hex');
+  db.prepare('INSERT INTO users (id, username, salt, hash, timezone, created_at) VALUES (?,?,?,?,?,?)')
+    .run(id, username, salt, hashPassword(password, salt).toString('hex'), timezone, new Date().toISOString());
+  return id;
+}
+
+export function checkPassword(db, username, password) {
+  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+  // Hash even for unknown users so response time does not reveal who exists
+  const actual = hashPassword(password, user?.salt ?? 'no-such-user');
+  if (!user || !timingSafeEqual(actual, Buffer.from(user.hash, 'hex'))) return null;
+  return user;
+}
+
+// ---------- training data (every query is scoped to one user) ----------
+
+// onSessionChange runs after any write to a session, so rest notifications can be rescheduled
+export function trainingStore(db, userId, onSessionChange = () => {}) {
+  const { timezone } = db.prepare('SELECT timezone FROM users WHERE id = ?').get(userId);
+  const nextRev = () => db.prepare('UPDATE users SET rev = rev + 1 WHERE id = ? RETURNING rev').get(userId).rev;
+  const parse = (row) => row && { id: row.id, name: row.name, ...JSON.parse(row.data) };
+  const parseSession = (row) => row && {
+    id: row.id, name: row.name, date: row.date, started_at: row.started_at, ended_at: row.ended_at, ...JSON.parse(row.data)
+  };
+  const sessionData = ({ exercises, notes, rest_ends_at, workout_id }) => JSON.stringify({ exercises, notes, rest_ends_at, workout_id });
+
+  const store = {
+    today() {
+      const date = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      const weekday = new Intl.DateTimeFormat('en', { timeZone: timezone, weekday: 'long' }).format(new Date()).toLowerCase();
+      return { date, weekday };
+    },
+    listWorkouts: () => db.prepare('SELECT * FROM workouts WHERE user_id = ? AND NOT deleted ORDER BY name').all(userId).map(parse),
+    getWorkout: (name) => parse(db.prepare('SELECT * FROM workouts WHERE user_id = ? AND name = ? AND NOT deleted').get(userId, name)),
+    saveWorkout({ name, ...data }) {
+      db.prepare(`INSERT INTO workouts (id, user_id, name, data, rev) VALUES (?,?,?,?,?)
+        ON CONFLICT (user_id, name) DO UPDATE SET data = excluded.data, rev = excluded.rev, deleted = 0`)
+        .run(randomUUID(), userId, name, JSON.stringify(data), nextRev());
+      return store.getWorkout(name);
+    },
+    deleteWorkout: (name) => db.prepare('UPDATE workouts SET deleted = 1, rev = ? WHERE user_id = ? AND name = ? AND NOT deleted')
+      .run(nextRev(), userId, name).changes > 0,
+
+    activeSession: () => parseSession(db.prepare('SELECT * FROM sessions WHERE user_id = ? AND ended_at IS NULL').get(userId)),
+    startSession(workout) {
+      const exercises = workout.exercises.map((e) => ({ ...e, logged: [] }));
+      db.prepare('INSERT INTO sessions (id, user_id, name, date, started_at, data, rev) VALUES (?,?,?,?,?,?,?)')
+        .run(randomUUID(), userId, workout.name, store.today().date, new Date().toISOString(), sessionData({ exercises, workout_id: workout.id }), nextRev());
+      return store.activeSession();
+    },
+    updateSession(session) {
+      db.prepare('UPDATE sessions SET data = ?, rev = ? WHERE id = ? AND user_id = ?').run(sessionData(session), nextRev(), session.id, userId);
+      onSessionChange(userId);
+    },
+    finishSession(session) {
+      db.prepare('UPDATE sessions SET data = ?, ended_at = ?, rev = ? WHERE id = ? AND user_id = ?')
+        .run(sessionData({ ...session, rest_ends_at: 0 }), new Date().toISOString(), nextRev(), session.id, userId);
+      onSessionChange(userId);
+    },
+    history: (limit) => db.prepare('SELECT * FROM sessions WHERE user_id = ? AND ended_at IS NOT NULL AND NOT deleted ORDER BY started_at DESC LIMIT ?')
+      .all(userId, limit).map(parseSession),
+    // Sets from the most recent finished session containing each exercise
+    lastSets(names) {
+      const wanted = new Set(names.map((n) => n.toLowerCase()));
+      const found = {};
+      for (const s of store.history(50)) {
+        for (const e of s.exercises) {
+          const key = e.name.toLowerCase();
+          if (wanted.has(key) && !found[key] && e.logged.length) found[key] = e.logged;
+        }
+      }
+      return found;
+    },
+
+    // ---------- device sync ----------
+    // Applies a device's changes, then returns everything newer than what it has seen.
+    // A record that changed here since then is not overwritten: the device gets the
+    // current version back, merges, and sends again.
+    sync({ since, workouts, sessions }) {
+      const conflicts = [];
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const w of workouts) if (!applyWorkout(w, since)) conflicts.push(w.id);
+        for (const s of sessions) if (!applySession(s, since)) conflicts.push(s.id);
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+      if (sessions.length) onSessionChange(userId);
+      const changed = (table, read) => db.prepare(`SELECT * FROM ${table} WHERE user_id = ? AND rev > ?`).all(userId, since)
+        .map((row) => row.deleted ? { id: row.id, deleted: true } : read(row));
+      return {
+        rev: db.prepare('SELECT rev FROM users WHERE id = ?').get(userId).rev,
+        workouts: changed('workouts', parse), sessions: changed('sessions', parseSession), conflicts
+      };
+    }
+  };
+
+  // Ids are chosen by devices, so an id that belongs to someone else must never match
+  const owned = (table, id) => {
+    const row = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id);
+    if (row && row.user_id !== userId) throw Object.assign(new Error('Record belongs to another user'), { status: 409 });
+    return row;
+  };
+
+  function applyWorkout({ id, deleted, name, ...data }, since) {
+    const row = owned('workouts', id);
+    if (row && row.rev > since) return false;
+    if (deleted) {
+      if (row) db.prepare('UPDATE workouts SET deleted = 1, rev = ? WHERE id = ?').run(nextRev(), id);
+      return true;
+    }
+    // Names are unique per user, also against deleted plans still in the table
+    const taken = (n) => db.prepare('SELECT * FROM workouts WHERE user_id = ? AND name = ? AND id <> ?').get(userId, n, id);
+    let free = name;
+    for (let n = 2, other; (other = taken(free)); n++) {
+      if (other.deleted) db.prepare('UPDATE workouts SET name = ? WHERE id = ?').run(`${other.name} #${other.id}`, other.id);
+      else free = `${name} (${n})`;
+    }
+    db.prepare(`INSERT INTO workouts (id, user_id, name, data, rev) VALUES (?,?,?,?,?)
+      ON CONFLICT (id) DO UPDATE SET name = excluded.name, data = excluded.data, rev = excluded.rev, deleted = 0`)
+      .run(id, userId, free, JSON.stringify(data), nextRev());
+    return true;
+  }
+
+  function applySession(s, since) {
+    const row = owned('sessions', s.id);
+    if (row && row.rev > since) return false;
+    if (s.deleted) {
+      if (row) db.prepare('UPDATE sessions SET deleted = 1, ended_at = COALESCE(ended_at, ?), rev = ? WHERE id = ?').run(new Date().toISOString(), nextRev(), s.id);
+      return true;
+    }
+    if (!s.ended_at) {
+      // Only one workout can be active. Close the other one, keeping it if it has any sets.
+      const other = store.activeSession();
+      if (other && other.id !== s.id) {
+        const empty = !other.exercises.some((e) => e.logged.length);
+        db.prepare('UPDATE sessions SET ended_at = ?, deleted = ?, rev = ? WHERE id = ?').run(new Date().toISOString(), Number(empty), nextRev(), other.id);
+      }
+    }
+    db.prepare(`INSERT INTO sessions (id, user_id, name, date, started_at, ended_at, data, rev) VALUES (?,?,?,?,?,?,?,?)
+      ON CONFLICT (id) DO UPDATE SET name = excluded.name, date = excluded.date, started_at = excluded.started_at,
+        ended_at = excluded.ended_at, data = excluded.data, rev = excluded.rev, deleted = 0`)
+      .run(s.id, userId, s.name, s.date, s.started_at, s.ended_at ?? null, sessionData(s), nextRev());
+    return true;
+  }
+
+  return store;
+}

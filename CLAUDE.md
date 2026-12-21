@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-FitCoach is a progressive web app (PWA) for tracking workouts, managing timers, and monitoring fitness progress. It works offline and installs on any device.
+FitCoach is a progressive web app (PWA) for tracking workouts, managing timers, and monitoring fitness progress. It works offline and installs on any device. An optional server (`server/`) syncs devices, sends rest notifications and exposes the data to ChatGPT and Claude over MCP.
 
 ## Commands
 
@@ -13,7 +13,14 @@ npm run build     # Production build (outputs to dist/)
 npm run preview   # Preview the production build locally
 ```
 
-No test framework is configured. There are no lint or format scripts.
+The app has no tests, lint or format scripts of its own. The server's tests also cover the app's sync code:
+
+```bash
+cd server
+npm install
+npm test          # Builds the chat card, then runs node --test
+./deploy.sh       # Tests, copies to the MSI (systemd user service `fitcoach`) and restarts
+```
 
 ## Tech Stack
 
@@ -23,7 +30,8 @@ No test framework is configured. There are no lint or format scripts.
 - **Storage:** LocalStorage (all keys prefixed with `fitcoach_`)
 - **Styling:** Custom CSS with CSS variables for theming (dark/light)
 - **Deployment:** GitHub Pages via GitHub Actions (`.github/workflows/deploy.yml`)
-- **No TypeScript, no UI framework, no backend**
+- **Server (optional):** Node 24+, Express, SQLite (`node:sqlite`), MCP SDK, web-push
+- **No TypeScript, no UI framework**
 
 ## Project Structure
 
@@ -35,6 +43,9 @@ src/
   router.js                 # Hash-based SPA router (closes modals, scrolls to top on navigation)
   store.js                  # LocalStorage data layer (settings defaults, unit conversion, backup/restore)
   utils.js                  # Dates (local time), formatting, toasts, modals/dialogs, sound, vibration, wake lock
+  sync.js                   # Account + two-way sync with the server (offline-first)
+  syncFormat.js             # Pure app <-> server conversions and the three-way merge
+  push.js                   # Web Push subscription for this device
   analytics.js              # Derived stats: streaks, volume, PRs, e1RM, exercise history
   theme.js                  # dark / light / system theme handling
   charts.js                 # Dependency-free SVG line and bar charts
@@ -58,7 +69,14 @@ src/
     main.css                # Design tokens (CSS variables), layout, reset, modal/toast
     components.css          # Reusable UI components
     pages.css               # Page-specific styles
-public/                     # Static assets (icons, favicons)
+public/                     # Static assets (icons, favicons), push-sw.js (push handlers for the service worker)
+server/
+  src/db.js                 # Schema, migrations, per-user training store, device sync
+  src/auth.js               # OAuth for assistants, password sign-in for the app
+  src/mcp.js                # MCP tools
+  src/api.js, push.js       # JSON API for the app; rest-end notifications
+  widget/                   # Workout card shown inside ChatGPT/Claude
+  test/                     # node --test
 ```
 
 ## Architecture
@@ -71,6 +89,9 @@ Hash-based SPA router (`src/router.js`). Routes are registered in `main.js` via 
 
 ### Pages
 Each page module in `src/pages/` exports a single function (e.g., `dashboardPage`, `workoutPage`). The function receives a container DOM element, builds the UI via `innerHTML` and DOM APIs, attaches event listeners, and returns a cleanup function if needed.
+
+### Sync
+`localStorage` is what the app reads; `sync.js` compares each template/workout with a hash of what the server last had, so code that edits data does not report changes. The active workout is merged set by set (`mergeSession`). When data changes remotely, the current page's `content.onDataChange` runs; pages set it if they can redraw safely. Prescribed values (type, rep range, duration, rest, note) live in `exercise.plan` with the server's field names; use `pickPlan()` to build one. The server stores kilograms.
 
 ### Theming
 Dark/light themes controlled by `data-theme` on `<html>` (`theme.js`; the "system" setting follows `prefers-color-scheme`). Design tokens live in `src/styles/main.css` and are mirrored in the inline critical CSS in `index.html` — keep them in sync. Use `--accent` for filled surfaces (with `--on-accent` text) and `--accent-ink` for accent-colored text, strokes and charts, since the light theme needs a darker ink for contrast.

@@ -81,7 +81,7 @@ export const globalTimer = {
     return () => listeners.delete(fn);
   },
 
-  _begin(mode, label, seconds) {
+  _begin(mode, label, seconds, silent = false) {
     this._halt();
     timerMode = mode;
     timerLabel = label;
@@ -90,7 +90,7 @@ export const globalTimer = {
     isRunning = true;
     isPaused = false;
     requestWakeLock();
-    sounds.start();
+    if (!silent) sounds.start();
     this._startTick();
     this._notify();
   },
@@ -100,9 +100,9 @@ export const globalTimer = {
     this._begin('countdown', label, seconds);
   },
 
-  // Start a rest timer
-  startRest(seconds) {
-    this._begin('rest', 'REST', seconds);
+  // Start a rest timer (silent when it was started on another device)
+  startRest(seconds, { silent = false } = {}) {
+    this._begin('rest', 'REST', seconds, silent);
   },
 
   // Start interval timer

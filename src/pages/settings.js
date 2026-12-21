@@ -1,6 +1,8 @@
 import { store } from '../store.js';
 import { showToast, confirmDialog, escapeHtml, todayStr, showModal } from '../utils.js';
 import { applyTheme } from '../theme.js';
+import { account, api, belongsToOther, isSignedIn, signIn, signOut, startSession, syncStatus } from '../sync.js';
+import { disablePush, enablePush, pushEnabled, pushSupported } from '../push.js';
 
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
 
@@ -28,6 +30,9 @@ export function settingsPage(container) {
     <header class="page-header">
       <h1 class="page-title">Settings</h1>
     </header>
+
+    <p class="section-title">Account</p>
+    <div class="settings-group" id="account-group"></div>
 
     <p class="section-title">Appearance</p>
     <div class="settings-group">
@@ -116,7 +121,9 @@ export function settingsPage(container) {
         </div>
       </button>
     </div>
-    <p class="settings-footnote">Everything is stored on this device only. Export a backup regularly so you don't lose your history.</p>
+    <p class="settings-footnote">${isSignedIn()
+      ? 'Workouts and templates are synced to your account. Body weight, custom exercises and settings stay on this device.'
+      : 'Everything is stored on this device only. Export a backup regularly so you don\'t lose your history.'}</p>
 
     <div class="app-footer">
       <div class="app-footer-logo" aria-hidden="true">
@@ -128,6 +135,10 @@ export function settingsPage(container) {
 
     <input type="file" id="import-file-input" accept=".json,application/json" class="hidden">
   `;
+
+  renderAccount(container);
+  window.removeEventListener('fitcoach:sync', onSync);
+  window.addEventListener('fitcoach:sync', onSync);
 
   // Segmented settings
   container.querySelectorAll('[data-setting]').forEach(btn => {
@@ -211,7 +222,7 @@ export function settingsPage(container) {
       const count = Array.isArray(data?.workouts) ? data.workouts.length : 0;
       const ok = await confirmDialog({
         title: 'Restore backup?',
-        message: `This replaces your current data with the backup${count ? ` (${count} workouts)` : ''}. Your current data will be lost unless you export it first.`,
+        message: `This replaces your current data${isSignedIn() ? ' on all your devices' : ''} with the backup${count ? ` (${count} workouts)` : ''}. Your current data will be lost unless you export it first.`,
         confirmText: 'Restore',
         danger: true
       });
@@ -236,7 +247,7 @@ export function settingsPage(container) {
       <div class="modal-header">
         <h3 class="modal-title">Delete all data?</h3>
       </div>
-      <p class="modal-text">This permanently deletes ${workouts.length} workouts, your templates, weight log and custom exercises. Type <strong>DELETE</strong> to confirm.</p>
+      <p class="modal-text">This permanently deletes ${workouts.length} workouts, your templates, weight log and custom exercises${isSignedIn() ? ', on <strong>all your devices</strong> and in connected assistants' : ''}. Type <strong>DELETE</strong> to confirm.</p>
       <input type="text" class="input mb-16" id="clear-confirm-input" autocomplete="off" autocapitalize="characters" placeholder="DELETE">
       <div class="modal-actions">
         <button class="btn btn-secondary btn-block" data-close>Cancel</button>
@@ -253,6 +264,157 @@ export function settingsPage(container) {
       showToast('All data deleted');
       settingsPage(container);
     });
+  });
+}
+
+// ===== ACCOUNT =====
+
+function onSync({ detail }) {
+  const group = document.getElementById('account-group');
+  if (!group) return window.removeEventListener('fitcoach:sync', onSync);
+  const line = group.querySelector('#sync-line');
+  if (detail.signedOut) renderAccount(group.parentElement);
+  else if (line) line.textContent = syncLine();
+}
+
+function syncLine() {
+  if (syncStatus() === 'offline') return 'Can\'t reach the server. Your changes are saved here and sent later.';
+  return 'Workouts and templates are up to date';
+}
+
+function renderAccount(container) {
+  const group = container.querySelector('#account-group');
+
+  if (!isSignedIn()) {
+    group.innerHTML = `
+      <button class="settings-item clickable" id="sign-in">
+        <div class="settings-item-text">
+          <div class="settings-item-label">Sign in</div>
+          <div class="settings-item-desc">Share workouts with ChatGPT and Claude, and get rest notifications</div>
+        </div>
+        <svg class="chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+    `;
+    group.querySelector('#sign-in').addEventListener('click', () => showSignIn(container));
+    return;
+  }
+
+  // On iPhone, notifications only exist for apps added to the Home Screen
+  const pushHint = pushSupported()
+    ? 'When a rest ends, even with the phone locked'
+    : 'Add FitCoach to your Home Screen to use notifications';
+  group.innerHTML = `
+    <div class="settings-item">
+      <div class="settings-item-text">
+        <div class="settings-item-label">${escapeHtml(account().user.username)}</div>
+        <div class="settings-item-desc" id="sync-line">${escapeHtml(syncLine())}</div>
+      </div>
+      <button class="btn btn-secondary btn-sm" id="sign-out">Sign out</button>
+    </div>
+    <div class="settings-item">
+      <div class="settings-item-text">
+        <div class="settings-item-label">Rest notifications</div>
+        <div class="settings-item-desc">${pushHint}</div>
+      </div>
+      <label class="toggle">
+        <input type="checkbox" id="toggle-push" ${pushEnabled() ? 'checked' : ''} ${pushSupported() ? '' : 'disabled'} aria-label="Rest notifications">
+        <span class="toggle-slider"></span>
+      </label>
+    </div>
+    ${pushEnabled() ? `
+      <button class="settings-item clickable" id="push-test">
+        <div class="settings-item-text">
+          <div class="settings-item-label">Send a test notification</div>
+          <div class="settings-item-desc">Arrives after 5 seconds, so you can lock the phone</div>
+        </div>
+      </button>
+    ` : ''}
+  `;
+
+  group.querySelector('#sign-out').addEventListener('click', async () => {
+    const ok = await confirmDialog({
+      title: 'Sign out?',
+      message: 'Your workouts stay on this device, but no longer sync.',
+      confirmText: 'Sign out'
+    });
+    if (!ok) return;
+    if (pushEnabled()) await disablePush();
+    await signOut();
+    settingsPage(container);
+  });
+
+  group.querySelector('#toggle-push').addEventListener('change', async (e) => {
+    const input = e.target;
+    input.disabled = true;
+    try {
+      if (!input.checked) await disablePush();
+      else if (!await enablePush()) showToast('Notifications are blocked. Allow them in your phone\'s settings.', 'error');
+    } catch (err) {
+      console.error('Push setup failed:', err);
+      showToast('Couldn\'t change notifications. Try again.', 'error');
+    }
+    renderAccount(container);
+  });
+
+  group.querySelector('#push-test')?.addEventListener('click', async () => {
+    try {
+      await api('/push/test');
+      showToast('Lock your phone now');
+    } catch {
+      showToast('Couldn\'t reach the server', 'error');
+    }
+  });
+}
+
+function showSignIn(container) {
+  const el = document.createElement('div');
+  el.innerHTML = `
+    <div class="modal-header">
+      <h3 class="modal-title">Sign in</h3>
+      <button class="modal-close" data-close aria-label="Close">&times;</button>
+    </div>
+    <form id="sign-in-form">
+      <label class="input-label" for="sign-in-user">Username</label>
+      <input class="input mb-16" id="sign-in-user" autocomplete="username" autocapitalize="none" autocorrect="off" required>
+      <label class="input-label" for="sign-in-pass">Password</label>
+      <input class="input mb-16" id="sign-in-pass" type="password" autocomplete="current-password" required>
+      <p class="modal-text text-danger hidden" id="sign-in-error" role="alert"></p>
+      <button type="submit" class="btn btn-primary btn-block">Sign in</button>
+    </form>
+  `;
+  const close = showModal(el);
+  const error = el.querySelector('#sign-in-error');
+  const button = el.querySelector('[type="submit"]');
+
+  el.querySelector('#sign-in-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    button.disabled = true;
+    error.classList.add('hidden');
+    let session;
+    try {
+      session = await signIn(el.querySelector('#sign-in-user').value.trim(), el.querySelector('#sign-in-pass').value);
+    } catch (err) {
+      error.textContent = err.status === 401 ? 'Wrong username or password.'
+        : err.status === 429 ? 'Too many attempts. Try again in 15 minutes.'
+        : 'Couldn\'t reach the server. Check your connection.';
+      error.classList.remove('hidden');
+      button.disabled = false;
+      return;
+    }
+    close();
+    let replaceData = false;
+    if (belongsToOther(session.user)) {
+      replaceData = await confirmDialog({
+        title: 'Replace data on this device?',
+        message: 'The workouts here belong to another account. They will be removed from this device and yours loaded instead.',
+        confirmText: 'Replace',
+        danger: true
+      });
+      if (!replaceData) return;
+    }
+    const synced = await startSession(session, { replaceData });
+    showToast(synced ? 'Signed in and synced' : 'Signed in. Sync will continue when the server is reachable.');
+    settingsPage(container);
   });
 }
 

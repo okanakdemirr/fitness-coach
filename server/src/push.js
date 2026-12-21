@@ -1,0 +1,96 @@
+// Web Push: tells the user's devices when a rest is over, also while the phone is locked.
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import * as webpush from 'web-push';
+
+export function loadVapid(file) {
+  if (!existsSync(file)) writeFileSync(file, JSON.stringify(webpush.generateVAPIDKeys()), { mode: 0o600 });
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+
+// The server posts to this URL, so only accept the browsers' own push services
+export function isPushEndpoint(endpoint) {
+  let u;
+  try { u = new URL(endpoint); } catch { return false; }
+  return u.protocol === 'https:' && !u.port && !u.username
+    && /(^|\.)(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/.test(u.hostname);
+}
+
+const TEXT = {
+  tr: { rest: 'Dinlenme bitti', test: 'FitCoach bildirimleri açık', testBody: 'Set arası bitince böyle haber vereceğim.', set: 'set', last: 'geçen sefer', done: 'Tüm setler tamam. Antrenmanı bitirebilirsin.' },
+  en: { rest: 'Rest is over', test: 'FitCoach notifications are on', testBody: 'You will hear from me like this when a rest ends.', set: 'set', last: 'last time', done: 'All sets done. You can finish the workout.' }
+};
+
+// "Bench Press · set 2/3": the exercise already under way, else the first untouched one
+function nextSet(session, t, lastSets) {
+  const open = session.exercises.filter((e) => e.logged.length < (e.sets ?? 1));
+  const ex = open.find((e) => e.logged.length) ?? open[0];
+  if (!ex) return t.done;
+  const n = ex.logged.length + 1;
+  const prev = lastSets.find((s) => s.set === n) ?? lastSets.at(-1);
+  const hint = prev?.reps ? ` · ${t.last} ${prev.weight_kg ? `${prev.weight_kg} kg × ` : ''}${prev.reps}` : '';
+  return `${ex.name} · ${t.set} ${n}/${ex.sets ?? 1}${hint}`;
+}
+
+export function createNotifier(db, { vapid, contact, send }) {
+  if (vapid) webpush.setVapidDetails(contact, vapid.publicKey, vapid.privateKey);
+  const post = send ?? ((sub, payload, options) => webpush.sendNotification(sub, payload, options));
+  const timers = new Map();
+
+  async function notify(userId, build) {
+    const subs = db.prepare('SELECT * FROM push_subs WHERE user_id = ?').all(userId);
+    const results = await Promise.all(subs.map(async (s) => {
+      try {
+        // Useless after a minute, so do not deliver it late
+        await post({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+          JSON.stringify(build(TEXT[s.lang] ?? TEXT.en)), { TTL: 60, urgency: 'high' });
+        return true;
+      } catch (e) {
+        // 404/410: the app was removed or permission withdrawn
+        if (e.statusCode === 404 || e.statusCode === 410) db.prepare('DELETE FROM push_subs WHERE endpoint = ?').run(s.endpoint);
+        else console.error('push failed:', new URL(s.endpoint).hostname, e.statusCode ?? e.message);
+        return false;
+      }
+    }));
+    return results.filter(Boolean).length;
+  }
+
+  const active = (userId) => {
+    const row = db.prepare('SELECT id, data FROM sessions WHERE user_id = ? AND ended_at IS NULL').get(userId);
+    return row && { id: row.id, ...JSON.parse(row.data) };
+  };
+  const lastSets = (userId, name) => {
+    const rows = db.prepare('SELECT data FROM sessions WHERE user_id = ? AND ended_at IS NOT NULL AND NOT deleted ORDER BY started_at DESC LIMIT 20').all(userId);
+    for (const r of rows) {
+      const ex = JSON.parse(r.data).exercises.find((e) => e.name.toLowerCase() === name?.toLowerCase());
+      if (ex?.logged.length) return ex.logged;
+    }
+    return [];
+  };
+
+  // Called after every session write: replaces the pending alert with one for the current rest, if any
+  function schedule(userId) {
+    clearTimeout(timers.get(userId));
+    timers.delete(userId);
+    const endsAt = active(userId)?.rest_ends_at;
+    const wait = endsAt - Date.now();
+    if (!(wait > 0) || wait > 60 * 60 * 1000) return;
+    timers.set(userId, setTimeout(() => {
+      timers.delete(userId);
+      const session = active(userId);
+      if (session?.rest_ends_at !== endsAt) return;
+      const open = session.exercises.filter((e) => e.logged.length < (e.sets ?? 1));
+      const last = lastSets(userId, (open.find((e) => e.logged.length) ?? open[0])?.name);
+      notify(userId, (t) => ({ title: t.rest, body: nextSet(session, t, last), tag: 'rest', url: '#/workout' }))
+        .catch((e) => console.error('push failed:', e.message));
+    }, wait).unref());
+  }
+
+  return {
+    schedule,
+    publicKey: vapid?.publicKey,
+    test: (userId) => notify(userId, (t) => ({ title: t.test, body: t.testBody, tag: 'test', url: '#/settings' })),
+    // Timers live in memory, so pick up running rests after a restart
+    resume: () => db.prepare('SELECT user_id FROM sessions WHERE ended_at IS NULL').all().forEach((r) => schedule(r.user_id)),
+    stop: () => { timers.forEach(clearTimeout); timers.clear(); }
+  };
+}

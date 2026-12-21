@@ -10,7 +10,7 @@ import {
 } from './syncFormat.js';
 
 const API = import.meta.env?.VITE_API_URL || 'https://fitcoach.tail08d4b8.ts.net';
-const SYNCED_KEYS = new Set(['workouts', 'templates', 'activeWorkout', 'restEndsAt', 'bodyStats', 'customExercises', 'reminders', 'settings', 'height']);
+const SYNCED_KEYS = new Set(['workouts', 'templates', 'activeWorkout', 'restEndsAt', 'bodyStats', 'customExercises', 'reminders', 'coachNotes', 'settings', 'height']);
 const POLL_ACTIVE = 8000;
 const POLL_IDLE = 60000;
 
@@ -24,11 +24,18 @@ export const account = () => store.get('account', null);
 export const isSignedIn = () => Boolean(account()?.token);
 export const syncStatus = () => status;
 
-const emptyState = (userId) => ({ userId, rev: -1, plans: {}, sessions: {}, records: {}, base: null });
+const KINDS = Object.keys(RECORD_KINDS).join();
+const emptyState = (userId) => ({ userId, kinds: KINDS, rev: -1, plans: {}, sessions: {}, records: {}, base: null });
 const loadState = () => {
   const state = store.get('sync', null) || emptyState(account()?.user.id);
-  // Synced by a version that did not know records yet: ask for everything once more
-  return state.records ? state : { ...state, records: {}, rev: -1 };
+  if (state.kinds === KINDS) return state;
+  // Synced by a version that did not know some kinds and skipped them: ask for everything once more
+  const known = (state.kinds || 'weight,exercise,reminder').split(',');
+  const records = Object.fromEntries(Object.entries(state.records || {}).filter(([id]) => {
+    const kind = id.split(':')[0];
+    return !RECORD_KINDS[kind] || known.includes(kind);
+  }));
+  return { ...state, kinds: KINDS, records, rev: -1 };
 };
 
 const emit = (detail) => window.dispatchEvent(new CustomEvent('fitcoach:sync', { detail }));
@@ -113,7 +120,7 @@ function collect(state) {
   };
 }
 
-// Applies weights, own exercises, reminders, height and settings from the server
+// Applies weights, own exercises, reminders, coach notes, height and settings from the server
 function applyRecords(state, incoming, firstSync) {
   const local = localRecords();
   const changedKinds = new Set();

@@ -160,6 +160,7 @@ function draw() {
   const kids = [el('h2', {}, state.name)];
   if (active && restEnds) kids.push(el('div', { id: 'timer', className: 'timer', role: 'timer' }));
   if (err) kids.push(err);
+  if (state.notes) kids.push(el('p', { className: 'note' }, state.notes));
   for (const ex of state.exercises) {
     const rows = Math.max(ex.sets, ...ex.logged.map((s) => s.set));
     kids.push(el('section', {},

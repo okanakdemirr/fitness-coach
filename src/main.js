@@ -3,6 +3,7 @@ import './styles/components.css';
 import './styles/pages.css';
 import { route, startRouter, refreshPage } from './router.js';
 import { remindersPage } from './pages/reminders.js';
+import { notesPage } from './pages/notes.js';
 import { applyTheme } from './theme.js';
 import { unlockAudio } from './utils.js';
 import { dashboardPage } from './pages/dashboard.js';
@@ -36,6 +37,7 @@ route('/tools', toolsPage);
 route('/weight', weightPage);
 route('/settings', settingsPage);
 route('/reminders', remindersPage);
+route('/notes', notesPage);
 
 // Start the router
 startRouter();

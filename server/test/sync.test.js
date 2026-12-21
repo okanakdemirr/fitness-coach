@@ -242,7 +242,7 @@ test('a device in pounds keeps its unit and changes no stored weight', async () 
 test('a device synced by the previous app version receives records it has skipped', async () => {
   await login('old');
   await settle('old');
-  const { records, ...state } = store.get('sync');
+  const { records, kinds, ...state } = store.get('sync');
   store.set('sync', state);
   store.remove('bodyStats');
   await settle('old');
@@ -262,4 +262,34 @@ test('a reminder is sent once, at its local time, on its days', async () => {
   assert.equal(pushed.length, 1);
   await at('2026-12-28T10:30:05Z');
   assert.equal(pushed.length, 2);
+});
+
+test('coach notes sync both ways, and reach a device whose old version skipped them', async () => {
+  await login('home');
+  await settle('home');
+  chat.saveRecord('note:n1', { text: 'Bel: ağır deadlift yok', date: '2026-12-21' });
+  // What the previous version left behind: the record is marked as seen, but the note was never stored
+  const { kinds, ...state } = store.get('sync');
+  await settle('home');
+  store.set('sync', { ...state, rev: store.get('sync').rev, records: { ...state.records, 'note:n1': 'unknown' } });
+  store.remove('coachNotes');
+  store.saveCoachNote({ id: 'n2', text: 'Goal: 80 kg bench', date: '2026-12-21' });
+  await settle('home');
+  assert.deepEqual(store.getCoachNotes().map((n) => n.id).sort(), ['n1', 'n2']);
+  assert.equal(chat.getRecord('note:n1').text, 'Bel: ağır deadlift yok');
+  assert.equal(chat.getRecord('note:n2').text, 'Goal: 80 kg bench');
+  store.deleteCoachNote('n1');
+  await settle('home');
+  assert.equal(chat.getRecord('note:n1'), undefined);
+});
+
+test('a workout note set in chat reaches the app, and an edit there reaches chat', async () => {
+  const p = chat.getWorkout('Full Body A') ?? chat.saveWorkout(plan);
+  chat.saveWorkout({ ...p, notes: 'Slow and clean' });
+  await settle('home');
+  const t = store.getTemplates().find((x) => x.name === p.name);
+  assert.equal(t.notes, 'Slow and clean');
+  store.saveTemplate({ ...t, notes: '' });
+  await settle('home');
+  assert.ok(!chat.getWorkout(p.name).notes);
 });

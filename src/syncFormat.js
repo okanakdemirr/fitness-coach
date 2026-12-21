@@ -174,6 +174,12 @@ export const RECORD_KINDS = {
     key: r => r.id,
     toServer: r => ({ title: r.title, ...(r.body && { body: r.body }), time: r.time, weekdays: r.weekdays, enabled: r.enabled !== false }),
     fromServer: (d, id) => ({ id, title: d.title, body: d.body || '', time: d.time, weekdays: d.weekdays, enabled: d.enabled !== false })
+  },
+  note: {
+    list: 'coachNotes',
+    key: n => n.id,
+    toServer: n => ({ text: n.text, date: n.date }),
+    fromServer: (d, id) => ({ id, text: d.text, date: d.date })
   }
 };
 

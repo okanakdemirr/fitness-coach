@@ -50,7 +50,8 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl) {
     name: 'fitcoach', title: 'FitCoach', version: '0.1.0',
     icons: [{ src: new URL('/icon.png', publicUrl).href, mimeType: 'image/png', sizes: ['512x512'] }]
   }, {
-    instructions: 'FitCoach stores the signed-in user\'s own workout plans, training log, body weight, height and reminders. Weights are kilograms. '
+    instructions: 'FitCoach stores the signed-in user\'s own workout plans, training log, body weight, height, reminders and coach notes. Weights are kilograms. '
+      + 'Before giving training advice or changing a plan, call get_coach_notes: it holds the user\'s injuries, limits, goals and preferences. '
       + 'When the user mentions their own current body weight or height, record it with log_body. '
       + 'Use show_workout to display a workout; its card lets the user start, enter weights and time rests without chatting. '
       + 'Only save plans the user asked for or approved.'
@@ -62,9 +63,11 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl) {
     const session = store.activeSession();
     const current = session ?? workout;
     if (!current) return { status: 'rest', ...today, exercises: [], workouts: store.listWorkouts().map((w) => w.name) };
+    // A session's own notes are what the user wrote about it; the advice belongs to the plan
+    const planNotes = (session ? store.listWorkouts().find((w) => w.id === session.workout_id) : workout)?.notes;
     const last = store.lastSets(current.exercises.map((e) => e.name));
     return {
-      status: session ? 'active' : 'planned', ...today, name: current.name, started_at: session?.started_at,
+      status: session ? 'active' : 'planned', ...today, name: current.name, notes: planNotes, started_at: session?.started_at,
       rest_remaining: Math.max(0, Math.round(((session?.rest_ends_at ?? 0) - Date.now()) / 1000)),
       exercises: current.exercises.map((e) => ({ ...normalize(e), logged: e.logged ?? [], last: last[e.name.toLowerCase()] ?? [] }))
     };
@@ -158,14 +161,17 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl) {
     description: 'Create a workout plan, or replace the plan with the same name. When editing, call list_workouts first and send every exercise, not only the changed ones.',
     inputSchema: {
       name, weekdays: z.array(z.enum(WEEKDAYS)).max(7).default([]).describe('Days it is scheduled; empty for unscheduled'),
-      exercises: z.array(exercise).min(1).max(40), notes: z.string().max(2000).optional()
+      exercises: z.array(exercise).min(1).max(40),
+      notes: z.string().max(2000).optional().describe('Advice for the whole workout, shown to the user while training. Omit to keep the current text; send an empty string to remove it. Advice for one exercise goes in that exercise\'s note')
     }, annotations: annotations(false, true)
   }, async (plan) => {
     const names = plan.exercises.map((e) => e.name.toLowerCase());
     if (new Set(names).size !== names.length) return fail('Each exercise name must appear only once in a workout.');
     const clash = store.listWorkouts().find((w) => w.name.toLowerCase() !== plan.name.toLowerCase() && w.weekdays.some((d) => plan.weekdays.includes(d)));
     if (clash) return fail(`"${clash.name}" is already scheduled on one of those days.`);
-    return ok(`Saved "${plan.name}".`, { workout: store.saveWorkout({ ...plan, exercises: plan.exercises.map(normalize) }) });
+    return ok(`Saved "${plan.name}".`, { workout: store.saveWorkout({
+      ...plan, notes: plan.notes ?? store.getWorkout(plan.name)?.notes, exercises: plan.exercises.map(normalize)
+    }) });
   });
 
   server.registerTool('delete_workout', {
@@ -240,6 +246,37 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl) {
   }, async ({ ids }) => {
     const n = ids.filter((id) => store.deleteRecord(`reminder:${id}`)).length;
     return n ? ok(`Deleted ${n} reminder(s).`, { reminders: reminders() }) : fail('No reminder has one of those ids.');
+  });
+
+  const coachNotes = () => store.listRecords('note').map(({ id, data }) => ({ id: id.slice(5), ...data }))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+
+  server.registerTool('get_coach_notes', {
+    title: 'Get coach notes', description: 'Lasting facts and advice about the user: injuries, limits, goals, preferences and training rules, with the day each was last changed.',
+    inputSchema: {}, annotations: annotations(true)
+  }, async () => ok(JSON.stringify(coachNotes()), { notes: coachNotes() }));
+
+  server.registerTool('save_coach_notes', {
+    title: 'Save coach notes',
+    description: 'Save lasting facts or advice that any later conversation should know, one topic per note. Only save what the user asked you to save or agreed to, above all about health. '
+      + 'Call get_coach_notes first and pass an id to update a note instead of adding a similar one. Advice for one workout belongs in save_workout.',
+    inputSchema: { notes: z.array(z.object({ id: z.string().min(1).max(100).optional(), text: z.string().trim().min(1).max(1000) })).min(1).max(50) },
+    annotations: annotations(false, true)
+  }, async ({ notes: list }) => {
+    const known = new Set(coachNotes().map((n) => n.id));
+    const missing = list.find((n) => n.id && !known.has(n.id));
+    if (missing) return fail(`No note with id "${missing.id}". Call get_coach_notes for the ids.`);
+    if (known.size + list.filter((n) => !n.id).length > 50) return fail('At most 50 notes are allowed. Update or delete existing ones.');
+    for (const { id = randomUUID(), text } of list) store.saveRecord(`note:${id}`, { text, date: store.today().date });
+    return ok(`Saved ${list.length} note(s).`, { notes: coachNotes() });
+  });
+
+  server.registerTool('delete_coach_notes', {
+    title: 'Delete coach notes', description: 'Delete notes by the ids from get_coach_notes.',
+    inputSchema: { ids: z.array(z.string().max(100)).min(1).max(50) }, annotations: annotations(false, true)
+  }, async ({ ids }) => {
+    const n = ids.filter((id) => store.deleteRecord(`note:${id}`)).length;
+    return n ? ok(`Deleted ${n} note(s).`, { notes: coachNotes() }) : fail('No note has one of those ids.');
   });
 
   return server;

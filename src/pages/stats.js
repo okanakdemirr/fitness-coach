@@ -1,10 +1,10 @@
 import { store } from '../store.js';
 import {
   escapeHtml, toDateStr, addDays, startOfWeek, todayStr, parseDateStr, formatVolume, formatNumber,
-  formatDate, capitalize, categoryColor
+  formatDate, capitalize
 } from '../utils.js';
 import {
-  calcStreak, calcWeekStreak, thisWeekWorkouts, workoutsSince, countCompletedSets, totalVolume,
+  calcWeekStreak, thisWeekWorkouts, workoutsSince, countCompletedSets, totalVolume,
   getPersonalRecords, setsByCategory, weeklySeries
 } from '../analytics.js';
 import { barChart } from '../charts.js';
@@ -37,7 +37,6 @@ export function statsPage(container) {
   const monthStart = toDateStr(new Date(now.getFullYear(), now.getMonth(), 1));
   const thisWeek = thisWeekWorkouts(workouts);
   const thisMonth = workoutsSince(workouts, monthStart);
-  const streak = calcStreak(workouts);
   const weekStreak = calcWeekStreak(workouts, goal);
 
   // This week, sets per day
@@ -77,23 +76,7 @@ export function statsPage(container) {
     <header class="page-header"><h1 class="page-title">Progress</h1></header>
     ${progressTabs('stats')}
 
-    <div class="streak-banner mb-16">
-      <div class="streak-main">
-        <span class="streak-flame" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.6 1 2.5 2 3 0-3 0-6 1-9.5z"/></svg>
-        </span>
-        <div>
-          <div class="streak-number">${streak} <small>day${streak !== 1 ? 's' : ''}</small></div>
-          <div class="streak-label">${streak ? 'Current streak — keep it alive!' : 'Train today to start a streak'}</div>
-        </div>
-      </div>
-      <div class="streak-side">
-        <div class="streak-side-value">${weekStreak}</div>
-        <div class="streak-side-label">weeks on goal</div>
-      </div>
-    </div>
-
-    <div class="stat-grid">
+    <div class="stat-grid two-rows">
       <div class="stat-card">
         <span class="stat-value">${thisWeek.length}<small>/${goal}</small></span>
         <span class="stat-label">This week</span>
@@ -103,8 +86,8 @@ export function statsPage(container) {
         <span class="stat-label">This month</span>
       </div>
       <div class="stat-card">
-        <span class="stat-value">${workouts.length}</span>
-        <span class="stat-label">All time</span>
+        <span class="stat-value">${weekStreak}</span>
+        <span class="stat-label">Weeks on goal</span>
       </div>
       <div class="stat-card">
         <span class="stat-value">${formatNumber(avgWorkouts, 1)}</span>
@@ -112,13 +95,13 @@ export function statsPage(container) {
       </div>
     </div>
 
-    <section class="card mb-16">
+    ${thisWeek.length ? `<section class="card mb-16">
       <div class="card-head">
         <span class="card-title">This week</span>
         <span class="section-meta">sets per day</span>
       </div>
       ${barChart(weekBars, { height: 110 })}
-    </section>
+    </section>` : ''}
 
     <section class="card mb-16">
       <div class="card-head">
@@ -133,13 +116,13 @@ export function statsPage(container) {
       <section class="card mb-16">
         <div class="card-head">
           <span class="card-title">Muscle balance</span>
-          <span class="section-meta">sets · last 30 days</span>
+          <span class="section-meta">sets, last 30 days</span>
         </div>
         <div class="hbar-list">
           ${byCat.map(([cat, n]) => `
             <div class="hbar">
               <span class="hbar-label">${escapeHtml(capitalize(cat))}</span>
-              <div class="hbar-track"><div class="hbar-fill" style="width:${(n / maxCat) * 100}%;background:${categoryColor(cat)}"></div></div>
+              <div class="hbar-track"><div class="hbar-fill" style="width:${(n / maxCat) * 100}%"></div></div>
               <span class="hbar-value">${n}</span>
             </div>
           `).join('')}
@@ -155,7 +138,6 @@ export function statsPage(container) {
       <div class="record-list">
         ${records.slice(0, 8).map(r => `
           <button class="record-item" data-name="${escapeHtml(r.name)}">
-            <span class="cat-bar" style="background:${categoryColor(r.category)}"></span>
             <span class="record-text">
               <span class="record-name">${escapeHtml(r.name)}</span>
               <span class="record-date">${escapeHtml(formatDate(r.date))}</span>

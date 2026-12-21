@@ -2,7 +2,7 @@ import { store } from '../store.js';
 import {
   generateId, todayStr, showToast, showModal, formatTime, formatDurationMs, formatNumber,
   formatVolume, escapeHtml, parseDecimal, confirmDialog, promptDialog, capitalize,
-  categoryColor, sounds, vibrate, formatDate, formatSet, plural
+  sounds, vibrate, formatDate, formatSet, plural
 } from '../utils.js';
 import { globalTimer } from '../globalTimer.js';
 import { refreshFloatingTimer } from '../floatingTimer.js';
@@ -19,9 +19,12 @@ let restTimerUnsubscribe = null;
 let setTimerInterval = null;
 // Previous-session sets per exercise name, cached per render
 let previousCache = new Map();
+// Exercise shown with its sets: an index, -1 for none, or null for the first unfinished one
+let openExercise = null;
 
 export function workoutPage(container) {
   activeWorkout = store.getActiveWorkout();
+  openExercise = null;
 
   if (activeWorkout) {
     renderActiveWorkout(container);
@@ -34,6 +37,7 @@ export function workoutPage(container) {
     clearInterval(elapsedInterval);
     clearInterval(setTimerInterval);
     elapsedInterval = null;
+    document.body.classList.remove('in-workout');
     dismissRestTimer();
   };
 }
@@ -69,15 +73,15 @@ const planOf = (ex) => ex.plan || {};
 const isTimed = (ex) => planOf(ex).type === 'timed';
 const usesWeight = (ex) => planOf(ex).uses_weight !== false;
 
-// "3 × 8-10 · 90s rest", as prescribed by the template
-function formatTarget(ex) {
+// "3 × 8-10, 90s rest", as prescribed by the template
+export function formatTarget(ex, withRest = true) {
   const { duration_seconds, rest_seconds } = planOf(ex);
   const amount = isTimed(ex) ? formatTime(duration_seconds || 0) : repRange(ex);
   const sets = ex.sets?.length || ex.targetSets;
   return [
     amount && (sets > 1 || !isTimed(ex) ? `${sets} × ${amount}` : amount),
-    rest_seconds ? `${rest_seconds}s rest` : ''
-  ].filter(Boolean).join(' · ');
+    withRest && rest_seconds ? `${rest_seconds}s rest` : ''
+  ].filter(Boolean).join(', ');
 }
 
 function repRange(ex) {
@@ -120,6 +124,7 @@ export function isPlannedToday(template) {
 }
 
 function renderWorkoutStart(container) {
+  document.body.classList.remove('in-workout');
   container.onDataChange = () => {
     if (store.getActiveWorkout()) reloadActive(container);
     else renderWorkoutStart(container);
@@ -140,20 +145,9 @@ function renderWorkoutStart(container) {
       <h1 class="page-title">Workout</h1>
     </header>
 
-    <button class="start-card mb-24" id="start-empty">
-      <span class="start-card-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-      </span>
-      <span class="start-card-text">
-        <span class="start-card-title">Start empty workout</span>
-        <span class="start-card-desc">Add exercises as you go</span>
-      </span>
-      <svg class="start-card-chevron" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
-    </button>
-
     <div class="section-header">
       <h2 class="section-title">Templates</h2>
-      <button class="link-btn" id="create-template">+ New template</button>
+      <button class="link-btn" id="create-template">New template</button>
     </div>
 
     ${templates.length > 0 ? `
@@ -162,16 +156,13 @@ function renderWorkoutStart(container) {
           <div class="template-card" data-template="${escapeHtml(t.id)}">
             <div class="template-card-main">
               <div class="template-name">${escapeHtml(t.name)}${isPlannedToday(t) ? ' <span class="badge badge-accent">Today</span>' : ''}</div>
-              <div class="template-meta">${(t.weekdays || []).length ? `${t.weekdays.map(d => escapeHtml(capitalize(d.slice(0, 3)))).join(', ')} · ` : ''}${plural(t.exercises.length, 'exercise')} · ${escapeHtml(lastDone(t))}</div>
-              <div class="template-exercises">${t.exercises.map(e => escapeHtml(e.name)).join(' · ')}</div>
+              <div class="template-meta">${(t.weekdays || []).length ? `${t.weekdays.map(d => escapeHtml(capitalize(d.slice(0, 3)))).join(', ')}. ` : ''}${escapeHtml(lastDone(t))}</div>
+              <div class="template-exercises">${t.exercises.map(e => escapeHtml(e.name)).join(', ')}</div>
             </div>
             <div class="template-actions">
-              <button class="btn btn-primary btn-sm start-template" data-id="${escapeHtml(t.id)}">Start</button>
-              <button class="icon-btn edit-template" data-id="${escapeHtml(t.id)}" aria-label="Edit ${escapeHtml(t.name)}">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
-              </button>
-              <button class="icon-btn danger delete-template" data-id="${escapeHtml(t.id)}" aria-label="Delete ${escapeHtml(t.name)}">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+              <button class="btn ${isPlannedToday(t) ? 'btn-primary' : 'btn-secondary'} btn-sm start-template" data-id="${escapeHtml(t.id)}">Start</button>
+              <button class="icon-btn template-menu" data-id="${escapeHtml(t.id)}" aria-label="Options for ${escapeHtml(t.name)}">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
               </button>
             </div>
           </div>
@@ -187,6 +178,8 @@ function renderWorkoutStart(container) {
         <button class="btn btn-secondary mt-16" id="create-template-empty">Create template</button>
       </div>
     `}
+
+    <button class="btn btn-secondary btn-lg btn-block mt-16" id="start-empty">Start empty workout</button>
   `;
 
   container.querySelector('#start-empty').addEventListener('click', () => {
@@ -207,40 +200,63 @@ function renderWorkoutStart(container) {
     });
   });
 
-  container.querySelectorAll('.edit-template').forEach(btn => {
+  container.querySelectorAll('.template-menu').forEach(btn => {
     btn.addEventListener('click', () => {
       const tpl = templates.find(t => t.id === btn.dataset.id);
-      if (tpl) showTemplateEditor(container, tpl);
+      if (tpl) showTemplateMenu(container, tpl);
     });
   });
+}
 
-  container.querySelectorAll('.delete-template').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const tpl = templates.find(t => t.id === btn.dataset.id);
-      if (!tpl) return;
-      const ok = await confirmDialog({
-        title: 'Delete template?',
-        message: `“${escapeHtml(tpl.name)}” will be deleted. Workouts you already logged are kept.`,
-        confirmText: 'Delete',
-        danger: true
-      });
-      if (!ok) return;
-      store.deleteTemplate(tpl.id);
-      renderWorkoutStart(container);
-      showToast('Template deleted', 'success', {
-        action: {
-          label: 'Undo',
-          onClick: () => {
-            store.saveTemplate(tpl);
-            renderWorkoutStart(container);
-          }
+function showTemplateMenu(container, tpl) {
+  const el = document.createElement('div');
+  el.innerHTML = `
+    <div class="modal-header">
+      <h3 class="modal-title">${escapeHtml(tpl.name)}</h3>
+      <button class="modal-close" data-close aria-label="Close">&times;</button>
+    </div>
+    <div class="action-list">
+      <button class="action-item" id="template-edit">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+        Edit template
+      </button>
+      <button class="action-item danger" id="template-delete">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+        Delete template
+      </button>
+    </div>
+  `;
+  const close = showModal(el);
+
+  el.querySelector('#template-edit').addEventListener('click', () => {
+    close();
+    showTemplateEditor(container, tpl);
+  });
+
+  el.querySelector('#template-delete').addEventListener('click', async () => {
+    const ok = await confirmDialog({
+      title: 'Delete template?',
+      message: `“${escapeHtml(tpl.name)}” will be deleted. Workouts you already logged are kept.`,
+      confirmText: 'Delete',
+      danger: true
+    });
+    if (!ok) return;
+    store.deleteTemplate(tpl.id);
+    renderWorkoutStart(container);
+    showToast('Template deleted', 'success', {
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          store.saveTemplate(tpl);
+          renderWorkoutStart(container);
         }
-      });
+      }
     });
   });
 }
 
 function startNewWorkout(exercises, name, templateId) {
+  openExercise = null;
   activeWorkout = {
     id: generateId('w_'),
     name: name || defaultWorkoutName(),
@@ -257,6 +273,7 @@ function startNewWorkout(exercises, name, templateId) {
 // ===== ACTIVE WORKOUT =====
 
 function renderActiveWorkout(container) {
+  document.body.classList.add('in-workout');
   container.onDataChange = () => reloadActive(container);
   const settings = store.getSettings();
   const workouts = store.getWorkouts();
@@ -275,7 +292,7 @@ function renderActiveWorkout(container) {
         <div class="workout-meta">
           <span class="live-dot" aria-hidden="true"></span>
           <span id="elapsed-time" class="tabular">00:00</span>
-          <span class="meta-sep">·</span>
+          <span class="meta-sep" aria-hidden="true">/</span>
           <span id="set-progress"></span>
         </div>
       </div>
@@ -287,7 +304,7 @@ function renderActiveWorkout(container) {
 
     <button class="add-exercise-btn" id="btn-add-exercise">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-      Add Exercise
+      Add exercise
     </button>
 
     <div class="input-group mt-24">
@@ -378,6 +395,7 @@ function renderExercises(container, settings) {
     return;
   }
 
+  const open = openIndex();
   list.innerHTML = activeWorkout.exercises.map((ex, exIdx) => {
     const prev = previousCache.get(ex.name.toLowerCase()) || null;
     const done = ex.sets.filter(s => s.completed).length;
@@ -385,13 +403,12 @@ function renderExercises(container, settings) {
     const weighted = usesWeight(ex);
     const target = ex.plan ? formatTarget(ex) : '';
     return `
-    <section class="exercise-block ${done === ex.sets.length && done > 0 ? 'all-done' : ''}" data-exercise="${exIdx}">
+    <section class="exercise-block ${done === ex.sets.length && done > 0 ? 'all-done' : ''} ${exIdx === open ? 'open' : ''}" data-exercise="${exIdx}">
       <div class="exercise-block-header">
-        <span class="cat-bar" style="background:${categoryColor(ex.category)}" aria-hidden="true"></span>
-        <div class="exercise-title-wrap">
-          <h3 class="exercise-block-name">${escapeHtml(ex.name)}</h3>
+        <button class="exercise-title-wrap" aria-expanded="${exIdx === open}">
+          <span class="exercise-block-name">${escapeHtml(ex.name)}</span>
           <span class="exercise-block-category">${escapeHtml(target || capitalize(ex.category))}</span>
-        </div>
+        </button>
         <span class="exercise-done-count" data-count="${exIdx}">${done}/${ex.sets.length}</span>
         <button class="icon-btn exercise-menu" data-ex="${exIdx}" aria-label="Options for ${escapeHtml(ex.name)}">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
@@ -408,7 +425,6 @@ function renderExercises(container, settings) {
           <span role="columnheader"><span class="sr-only">Done</span>
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
           </span>
-          <span></span>
         </div>
         ${ex.sets.map((set, setIdx) => {
           const p = prev?.[setIdx] || null;
@@ -430,18 +446,31 @@ function renderExercises(container, settings) {
               aria-pressed="${set.completed}" aria-label="Mark set ${setIdx + 1} done">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
             </button>
-            <button class="remove-set" data-ex="${exIdx}" data-set="${setIdx}" aria-label="Remove set ${setIdx + 1}">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
-            </button>
           </div>`;
         }).join('')}
       </div>
-      <button class="add-set-btn" data-ex="${exIdx}">+ Add Set</button>
+      <div class="set-actions">
+        <button class="add-set-btn" data-ex="${exIdx}">Add set</button>
+        ${ex.sets.length > 1 ? `<button class="add-set-btn remove-last" data-ex="${exIdx}" data-set="${ex.sets.length - 1}">Remove last</button>` : ''}
+      </div>
     </section>
   `;
   }).join('');
 
   updateProgress(container);
+}
+
+function openIndex() {
+  return openExercise ?? activeWorkout.exercises.findIndex(ex => ex.sets.some(s => !s.completed));
+}
+
+function showOpenExercise(container) {
+  const open = openIndex();
+  container.querySelectorAll('.exercise-block').forEach((block, i) => {
+    block.classList.toggle('open', i === open);
+    block.querySelector('.exercise-title-wrap').setAttribute('aria-expanded', i === open);
+  });
+  container.querySelector('.exercise-block.open')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 function bindExerciseEvents(container, list, settings) {
@@ -479,13 +508,21 @@ function bindExerciseEvents(container, list, settings) {
   list.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || !e.target.classList.contains('set-input')) return;
     e.preventDefault();
-    const inputs = [...list.querySelectorAll('.set-input')];
+    const inputs = [...list.querySelectorAll('.open .set-input')];
     const next = inputs[inputs.indexOf(e.target) + 1];
     if (next) next.focus();
     else e.target.blur();
   });
 
   list.addEventListener('click', (e) => {
+    const title = e.target.closest('.exercise-title-wrap');
+    if (title) {
+      const exIdx = parseInt(title.closest('.exercise-block').dataset.exercise, 10);
+      openExercise = exIdx === openIndex() ? -1 : exIdx;
+      showOpenExercise(container);
+      return;
+    }
+
     const check = e.target.closest('.set-check');
     if (check) {
       toggleSet(container, settings, ...getIdx(check));
@@ -526,25 +563,22 @@ function bindExerciseEvents(container, list, settings) {
       return;
     }
 
-    const addSet = e.target.closest('.add-set-btn');
+    const addSet = e.target.closest('.add-set-btn:not(.remove-last)');
     if (addSet) {
       const exIdx = parseInt(addSet.dataset.ex, 10);
       const sets = activeWorkout.exercises[exIdx].sets;
       const last = sets.at(-1);
+      openExercise = exIdx;
       sets.push({ reps: last?.reps || 0, weight: last?.weight || 0, completed: false });
       saveActive();
       renderExercises(container, settings);
       return;
     }
 
-    const removeSet = e.target.closest('.remove-set');
+    const removeSet = e.target.closest('.remove-last');
     if (removeSet) {
       const [exIdx, setIdx] = getIdx(removeSet);
       const exercise = activeWorkout.exercises[exIdx];
-      if (exercise.sets.length <= 1) {
-        removeExercise(container, settings, exIdx);
-        return;
-      }
       exercise.sets.splice(setIdx, 1);
       saveActive();
       renderExercises(container, settings);
@@ -589,6 +623,7 @@ function toggleSet(container, settings, exIdx, setIdx) {
     }
   }
 
+  const wasOpen = openIndex() === exIdx;
   set.completed = !set.completed;
   if (!set.completed) delete set.duration;
   saveActive();
@@ -611,6 +646,12 @@ function toggleSet(container, settings, exIdx, setIdx) {
     ?.classList.toggle('all-done', done === exercise.sets.length);
   updateProgress(container);
 
+  // Move on once an exercise is finished; otherwise stay where the user is
+  if (wasOpen) {
+    openExercise = done === exercise.sets.length ? null : exIdx;
+    showOpenExercise(container);
+  }
+
   if (set.completed) {
     vibrate(15);
     const rest = planOf(exercise).rest_seconds ?? (settings.defaultRestTime || 90);
@@ -631,7 +672,7 @@ function setTimeLeft(exercise, set) {
 function setTimerLabel(exercise, set) {
   if (set.completed) return formatTime(set.duration || 0);
   const action = set.timerEndsAt ? 'Pause' : set.timerLeft != null ? 'Resume' : 'Start';
-  return `${action} · ${formatTime(setTimeLeft(exercise, set))}`;
+  return `${action} ${formatTime(setTimeLeft(exercise, set))}`;
 }
 
 function startSetTimers(container, settings) {
@@ -661,6 +702,7 @@ function updateProgress(container) {
 
 function removeExercise(container, settings, exIdx) {
   const [removed] = activeWorkout.exercises.splice(exIdx, 1);
+  openExercise = null;
   saveActive();
   renderExercises(container, settings);
   showToast(`${removed.name} removed`, 'success', {
@@ -729,6 +771,7 @@ function showExerciseMenu(container, settings, exIdx) {
       const to = act === 'up' ? exIdx - 1 : exIdx + 1;
       const list = activeWorkout.exercises;
       [list[exIdx], list[to]] = [list[to], list[exIdx]];
+      openExercise = null;
       saveActive();
       renderExercises(container, settings);
     }
@@ -772,6 +815,7 @@ function addExerciseToWorkout(name, category, container, settings) {
     category,
     sets: Array.from({ length: count }, () => ({ reps: 0, weight: 0, completed: false }))
   });
+  openExercise = activeWorkout.exercises.length - 1;
   saveActive();
   renderExercises(container, settings);
   // Bring the new exercise into view
@@ -838,7 +882,7 @@ async function finishWorkout(container) {
       <div class="finish-badge" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg>
       </div>
-      <h3 class="modal-title">Workout complete!</h3>
+      <h3 class="modal-title">Workout complete</h3>
       <p class="text-muted mb-16">${escapeHtml(workout.name || '')}</p>
       <div class="summary-stats">
         <div><span class="summary-value">${duration}</span><span class="summary-label">Duration</span></div>
@@ -935,7 +979,6 @@ function showTemplateEditor(container, existing = null) {
       <div id="tpl-exercises-list">
         ${items.map((ex, i) => `
           <div class="tpl-item">
-            <span class="cat-bar" style="background:${categoryColor(ex.category)}" aria-hidden="true"></span>
             <div class="tpl-item-main">
               <div class="tpl-item-head">
                 <div>

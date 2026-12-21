@@ -4,6 +4,7 @@ import {
   formatNumber, toDateStr, addDays, promptDialog
 } from '../utils.js';
 import { lineChart } from '../charts.js';
+import { progressTabs } from './history.js';
 
 let range = 30; // days shown in the chart; 0 = all
 
@@ -44,12 +45,8 @@ function render(container) {
   };
 
   container.innerHTML = `
-    <header class="page-header">
-      <a href="#/tools" class="icon-btn" aria-label="Back to tools">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 18l-6-6 6-6"/></svg>
-      </a>
-      <h1 class="page-title">Body Weight</h1>
-    </header>
+    <header class="page-header"><h1 class="page-title">Progress</h1></header>
+    ${progressTabs('weight')}
 
     ${latest ? `
       <div class="card weight-hero mb-16">
@@ -101,7 +98,7 @@ function render(container) {
         </div>
         ${chartData.length >= 2
           ? lineChart(chartData.map(s => ({ label: formatShortDate(s.date), value: s.weight })), { unit, height: 150 })
-          : '<p class="tool-hint">Not enough entries in this range.</p>'}
+          : '<p class="chart-hint">Not enough entries in this range.</p>'}
       </section>
     ` : ''}
 

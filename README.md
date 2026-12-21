@@ -9,7 +9,7 @@ A progressive web app for tracking workouts, managing timers, and monitoring fit
 - **History & Calendar** - View past workouts with a 12-week GitHub-style activity heatmap
 - **Stats & Analytics** - Day streaks, weekly volume, bar charts, personal records, top muscle groups, and interactive muscle map
 - **Body Weight Tracking** - Log daily weight entries, view progress chart, and track trends over time
-- **Fitness Tools** - 1RM calculator, plate calculator, BMI calculator, RM table, exercise progress tracker, and stopwatch
+- **Progress** - Workout history, stats, exercise progress charts, and body weight log
 - **Templates** - Save and reuse favorite workout routines
 - **Settings** - Dark/light theme, weight units (kg/lbs), configurable rest times, weekly goals, body weight tracking
 - **Data Management** - Export/import JSON backups, clear all data
@@ -59,7 +59,6 @@ fitness-coach/
     │   ├── timer.js            # Countdown, rest, interval timers
     │   ├── history.js          # Workout history + calendar heatmap
     │   ├── stats.js            # Analytics and charts
-    │   ├── tools.js            # Fitness calculators + stopwatch
     │   ├── weight.js           # Body weight tracking + chart
     │   └── settings.js         # App configuration + data management
     └── styles/

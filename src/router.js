@@ -7,7 +7,7 @@ let currentCleanup = null;
 // Secondary pages highlight the nav tab they belong to
 const NAV_PARENT = {
   '/stats': '/history',
-  '/weight': '/tools'
+  '/weight': '/history'
 };
 
 export function route(path, handler) {

@@ -119,8 +119,9 @@
   color: var(--text-secondary);
 }
 
-.week-card {
-  display:block;
+.week-link,
+.hero-plan {
+  display: block;
 }
 
 .week-title {
@@ -179,10 +180,14 @@
 }
 
 .week-plan li {
-  display: flex;
-  gap: 12px;
-  padding: 6px 0;
   list-style: none;
+}
+
+.week-plan a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
   font-size: 15px;
   color: var(--text-secondary);
 }
@@ -199,13 +204,98 @@
   overflow-wrap: anywhere;
 }
 
-.week-plan .today {
+.week-plan .chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.week-plan .today a {
   font-weight: 600;
   color: var(--text-primary);
 }
 
-.week-plan .past {
+.week-plan .past a {
   color: var(--text-muted);
+}
+
+/* ===== PLAN DETAIL ===== */
+.plan-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#plan-edit {
+  min-height: 44px;
+  padding-inline: 8px;
+}
+
+.plan-facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 5px 0;
+  font-size: 15px;
+}
+
+.plan-facts dt {
+  color: var(--text-muted);
+}
+
+.plan-facts dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+
+.plan-text {
+  color: var(--text-secondary);
+}
+
+.plan-exercises {
+  padding: 0 16px;
+  border-radius: var(--radius);
+  background: var(--bg-secondary);
+  list-style: none;
+}
+
+.plan-exercises li {
+  padding: 14px 0;
+}
+
+.plan-exercises li + li {
+  border-top: 1px solid var(--border);
+}
+
+.plan-exercise-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plan-exercise-name {
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.plan-exercise-target {
+  margin-top: 2px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-exercise-note {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.plan-exercise-last {
+  margin-top: 4px;
+  padding-inline: 0;
+  text-align: left;
 }
 
 /* ===== WORKOUT SUMMARY CARDS ===== */

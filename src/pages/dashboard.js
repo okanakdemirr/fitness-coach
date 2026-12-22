@@ -7,7 +7,9 @@ import { renderMuscleMap } from '../muscleMap.js';
 import {
   calcWeekStreak, thisWeekWorkouts, totalVolume, countCompletedSets, workoutTitle
 } from '../analytics.js';
-import { startWorkoutFrom, isPlannedToday, formatTarget } from './workout.js';
+import { DAYS, isPlannedToday } from '../schedule.js';
+import { startWorkoutFrom, formatTarget } from './workout.js';
+import { planLink } from './plan.js';
 
 let elapsedInterval = null;
 
@@ -45,6 +47,7 @@ export function dashboardPage(container) {
       </a>
     ` : `
       <div class="hero-card mb-16">
+        ${planned ? `<a href="${planLink(escapeHtml(planned.id))}" class="hero-plan">` : ''}
         <div class="hero-title">${planned ? escapeHtml(planned.name) : weekWorkouts.length >= goal ? 'Weekly goal reached' : 'Ready to train?'}</div>
         <div class="hero-sub">${planned ? `Planned for today, ${plural(planned.exercises.length, 'exercise')}` : weekWorkouts.length >= goal
           ? 'Anything you add now is extra.'
@@ -53,6 +56,7 @@ export function dashboardPage(container) {
           <ul class="plan-lines">
             ${planned.exercises.map(ex => `<li>${escapeHtml(ex.name)}<span>${escapeHtml(formatTarget(ex, false))}</span></li>`).join('')}
           </ul>
+          </a>
         ` : ''}
         <a href="#/workout" class="btn btn-primary btn-lg btn-block mt-16" id="dash-start">
           Start workout
@@ -60,7 +64,7 @@ export function dashboardPage(container) {
         ${others.length ? `
           <div class="hero-templates">
             ${others.slice(0, 4).map(t => `
-              <button class="chip quick-template" data-id="${escapeHtml(t.id)}">${escapeHtml(t.name)}</button>
+              <a class="chip" href="${planLink(escapeHtml(t.id))}">${escapeHtml(t.name)}</a>
             `).join('')}
           </div>
         ` : ''}
@@ -95,15 +99,6 @@ export function dashboardPage(container) {
     });
   }
 
-  container.querySelectorAll('.quick-template').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const tpl = templates.find(t => t.id === btn.dataset.id);
-      if (!tpl) return;
-      startWorkoutFrom({ name: tpl.name, exercises: tpl.exercises, templateId: tpl.id });
-      window.location.hash = '#/workout';
-    });
-  });
-
   // Live elapsed time on the resume card
   clearInterval(elapsedInterval);
   const elapsedEl = container.querySelector('#active-elapsed');
@@ -125,8 +120,6 @@ export function dashboardPage(container) {
   return () => clearInterval(elapsedInterval);
 }
 
-const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-
 function renderWeekCard(workouts, done, goal, templates) {
   const today = todayStr();
   const monday = startOfWeek();
@@ -134,7 +127,8 @@ function renderWeekCard(workouts, done, goal, templates) {
   const letters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
   return `
-    <a href="#/history" class="card week-card mb-16">
+    <div class="card mb-16">
+      <a href="#/history" class="week-link">
       <div class="week-title">This week <span>${done} of ${plural(goal, 'workout')}</span></div>
       <div class="week-days">
         ${letters.map((l, i) => {
@@ -144,25 +138,27 @@ function renderWeekCard(workouts, done, goal, templates) {
           return `<span class="week-day ${cls}">${l}<b>${date.getDate()}</b>${dates.has(d) ? '<span class="sr-only">trained</span>' : ''}</span>`;
         }).join('')}
       </div>
+      </a>
       ${renderSchedule(monday, today, dates, templates)}
-    </a>
+    </div>
   `;
 }
 
 // Which workout is planned on which day
 function renderSchedule(monday, today, dates, templates) {
   const rows = DAYS.flatMap((day, i) => {
-    const names = templates.filter(t => (t.weekdays || []).includes(day)).map(t => t.name);
-    if (!names.length) return [];
     const date = addDays(monday, i);
     const d = toDateStr(date);
     const note = dates.has(d) ? 'Done' : d === today ? 'Today' : '';
-    return `
+    return templates.filter(t => (t.weekdays || []).includes(day)).map(t => `
       <li class="${d === today ? 'today' : d < today ? 'past' : ''}">
+        <a href="${planLink(escapeHtml(t.id))}">
         <span class="week-plan-day">${date.toLocaleDateString('en-US', { weekday: 'short' })}</span>
-        <span class="week-plan-name">${escapeHtml(names.join(', '))}</span>
+        <span class="week-plan-name">${escapeHtml(t.name)}</span>
         ${note ? `<span>${note}</span>` : ''}
-      </li>`;
+        <svg class="chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+        </a>
+      </li>`);
   });
   return rows.length ? `<ul class="week-plan">${rows.join('')}</ul>` : '';
 }

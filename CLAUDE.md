@@ -53,6 +53,7 @@ src/
   exerciseProgress.js       # Per-exercise progress sheet (chart, bests, history)
   globalTimer.js            # Global timer state (persists across reloads)
   floatingTimer.js          # Floating timer widget
+  schedule.js               # Weekly schedule of plans: weekdays, next day, day chips
   stopwatch.js              # Stopwatch with laps, shown on the Timer page
   muscleMap.js              # SVG muscle map visualization (front/back body views)
   data/
@@ -60,6 +61,7 @@ src/
   pages/
     dashboard.js            # Home — start/resume, weekly goal, stats, muscle map, recent workouts
     workout.js              # Workout session, templates (create/edit), rest timer popup
+    plan.js                 # One workout plan in detail (#/plan?id=): schedule, note, exercises
     timer.js                # Countdown, rest, interval timers, stopwatch
     history.js              # Workout history + calendar heatmap (Progress tab)
     stats.js                # Analytics and charts (Progress tab)
@@ -94,7 +96,7 @@ Hash-based SPA router (`src/router.js`). Routes are registered in `main.js` via 
 Each page module in `src/pages/` exports a single function (e.g., `dashboardPage`, `workoutPage`). The function receives a container DOM element, builds the UI via `innerHTML` and DOM APIs, attaches event listeners, and returns a cleanup function if needed.
 
 ### Sync
-`localStorage` is what the app reads; `sync.js` compares each template/workout with a hash of what the server last had, so code that edits data does not report changes. The active workout is merged set by set (`mergeSession`). When data changes remotely, the current page's `content.onDataChange` runs; pages set it if they can redraw safely. Prescribed values (type, rep range, duration, rest, note) live in `exercise.plan` with the server's field names; use `pickPlan()` to build one. The server stores kilograms. Body weight, height, own exercises, reminders, coach notes and settings sync as small `kind:key` records (`RECORD_KINDS` in `syncFormat.js`, `KINDS` in `server/src/api.js`); the weight unit stays per device. When adding a kind, deploy the server before the app; devices then fetch everything once more by themselves (`kinds` in the sync state). A template's `notes` is advice shown while training; a workout's `notes` is what the user wrote about it.
+`localStorage` is what the app reads; `sync.js` compares each template/workout with a hash of what the server last had, so code that edits data does not report changes. The active workout is merged set by set (`mergeSession`). When data changes remotely, the current page's `content.onDataChange` runs; pages set it if they can redraw safely. Prescribed values (type, rep range, duration, rest, note) live in `exercise.plan` with the server's field names; use `pickPlan()` to build one. The server stores kilograms. Body weight, height, own exercises, reminders, coach notes and settings sync as small `kind:key` records (`RECORD_KINDS` in `syncFormat.js`, `KINDS` in `server/src/api.js`); the weight unit stays per device. When adding a kind, deploy the server before the app; devices then fetch everything once more by themselves (`kinds` in the sync state). A template's `weekdays` repeat every week; nothing is created ahead, each page works out what is due from them (`schedule.js`). A template's `notes` is advice shown while training; a workout's `notes` is what the user wrote about it.
 
 ### Updates
 The opening screen (inline in `index.html`) looks for a new service worker before the app is shown, reloads once if there is one, and opens anyway when offline or slow. After that the page never reloads by itself: `main.js` offers a found update with a toast, and not during a workout.

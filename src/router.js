@@ -6,6 +6,7 @@ let currentCleanup = null;
 
 // Secondary pages highlight the nav tab they belong to
 const NAV_PARENT = {
+  '/plan': '/workout',
   '/stats': '/history',
   '/weight': '/history'
 };

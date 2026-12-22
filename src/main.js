@@ -9,6 +9,7 @@ import { unlockAudio } from './utils.js';
 import { dashboardPage } from './pages/dashboard.js';
 import { timerPage } from './pages/timer.js';
 import { workoutPage } from './pages/workout.js';
+import { planPage } from './pages/plan.js';
 import { historyPage } from './pages/history.js';
 import { statsPage } from './pages/stats.js';
 import { settingsPage } from './pages/settings.js';
@@ -31,6 +32,7 @@ try {
 route('/', dashboardPage);
 route('/timer', timerPage);
 route('/workout', workoutPage);
+route('/plan', planPage);
 route('/history', historyPage);
 route('/stats', statsPage);
 route('/weight', weightPage);

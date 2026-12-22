@@ -163,7 +163,8 @@ body::before {
 }
 
 .in-workout #app-header,
-[data-page="/settings"] #app-header {
+[data-page="/settings"] #app-header,
+[data-page="/plan"] #app-header {
   display: none;
 }
 

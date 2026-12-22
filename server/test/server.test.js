@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { createUser, openDb } from '../src/db.js';
+import { createUser, openDb, trainingStore } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { redirectAllowed } from '../src/auth.js';
 
@@ -190,4 +190,38 @@ test('coach notes are saved, updated and deleted for one user only', async () =>
   assert.equal((await ben.call('delete_coach_notes', { ids: [knee.id] })).isError, true);
   assert.equal((await ana.call('save_coach_notes', { notes: Array.from({ length: 49 }, (_, i) => ({ text: `n${i}` })) })).isError, true);
   assert.equal((await ana.call('delete_coach_notes', { ids: notes.map((n) => n.id) })).structuredContent.notes.length, 0);
+});
+
+test('a plan repeats weekly, reports its next date, and its days change without touching the exercises', async () => {
+  createUser(db, 'eda', 'eda-password');
+  const { call } = await connect('eda');
+  const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+  const plan = (name, weekdays) => ({ name, weekdays, notes: 'Easy', exercises: [{ name: 'Squat', sets: 3, reps_min: 5, reps_max: 5 }] });
+  const { today } = (await call('list_workouts')).structuredContent;
+  const at = (n) => new Date(Date.parse(today.date) + n * 864e5).toISOString().slice(0, 10);
+  const day = (n) => days[(days.indexOf(today.weekday) + n) % 7];
+  const get = async (name) => (await call('list_workouts')).structuredContent.workouts.find((w) => w.name === name);
+
+  await call('save_workout', plan('A', [today.weekday]));
+  await call('save_workout', plan('B', [day(2)]));
+  assert.equal((await get('A')).next_date, today.date);
+  assert.equal((await get('B')).next_date, at(2));
+  await call('start_workout', { workout_name: 'A' });
+  await call('finish_workout');
+  assert.deepEqual([(await get('A')).next_date, (await get('A')).last_done], [at(7), today.date]);
+
+  const before = await get('B');
+  assert.equal((await call('schedule_workout', { workout_name: 'B', weekdays: [day(1), day(3)] })).structuredContent.workout.next_date, at(1));
+  const after = await get('B');
+  assert.deepEqual([after.id, after.exercises, after.notes], [before.id, before.exercises, before.notes]);
+  assert.equal((await call('schedule_workout', { workout_name: 'B', weekdays: [today.weekday] })).isError, true);
+  assert.equal((await call('schedule_workout', { workout_name: 'C', weekdays: [] })).isError, true);
+
+  // Two plans put on one day in the app must stay editable in chat
+  const user = db.prepare('SELECT id FROM users WHERE username = ?').get('eda').id;
+  const { id: _, ...b } = after;
+  trainingStore(db, user).saveWorkout({ ...b, next_date: undefined, last_done: undefined, weekdays: [today.weekday] });
+  assert.ok(!(await call('save_workout', plan('B', [today.weekday]))).isError);
+  await call('schedule_workout', { workout_name: 'B', weekdays: [] });
+  assert.equal((await get('B')).next_date, null);
 });

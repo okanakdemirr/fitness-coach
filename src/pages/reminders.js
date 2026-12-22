@@ -1,12 +1,8 @@
 import { store } from '../store.js';
-import { showModal, showToast, escapeHtml, generateId, capitalize } from '../utils.js';
+import { showModal, showToast, escapeHtml, generateId } from '../utils.js';
 import { isSignedIn } from '../sync.js';
 import { pushEnabled } from '../push.js';
-
-const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-
-const formatDays = (days) => days.length === 7 ? 'Every day'
-  : DAYS.filter(d => days.includes(d)).map(d => capitalize(d.slice(0, 3))).join(', ');
+import { DAYS, formatDays, dayChips, bindDayChips } from '../schedule.js';
 
 export function remindersPage(container) {
   render(container);
@@ -75,9 +71,7 @@ function editReminder(container, existing) {
       <textarea class="input mb-16" id="reminder-body" maxlength="500" rows="2">${escapeHtml(existing?.body || '')}</textarea>
       <label class="input-label" for="reminder-time">Time</label>
       <input class="input mb-16" id="reminder-time" type="time" value="${escapeHtml(existing?.time || '12:00')}" required>
-      <div class="chip-group mb-16" role="group" aria-label="Days">
-        ${DAYS.map(d => `<button type="button" class="chip ${days.has(d) ? 'active' : ''}" data-day="${d}" aria-pressed="${days.has(d)}">${capitalize(d.slice(0, 3))}</button>`).join('')}
-      </div>
+      <div class="mb-16">${dayChips(days)}</div>
       <div class="modal-actions">
         ${existing ? '<button type="button" class="btn btn-secondary btn-block" id="reminder-delete">Delete</button>' : ''}
         <button type="submit" class="btn btn-primary btn-block">Save</button>
@@ -87,12 +81,7 @@ function editReminder(container, existing) {
   const close = showModal(el);
   const value = (id) => el.querySelector(id).value.trim();
 
-  el.querySelectorAll('[data-day]').forEach(chip => chip.addEventListener('click', () => {
-    const on = !days.has(chip.dataset.day);
-    if (on) days.add(chip.dataset.day); else days.delete(chip.dataset.day);
-    chip.classList.toggle('active', on);
-    chip.setAttribute('aria-pressed', on);
-  }));
+  bindDayChips(el, days);
 
   el.querySelector('#reminder-form').addEventListener('submit', (e) => {
     e.preventDefault();

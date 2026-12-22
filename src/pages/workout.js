@@ -9,6 +9,8 @@ import { refreshFloatingTimer } from '../floatingTimer.js';
 import { openExercisePicker, categoryChips } from '../exercisePicker.js';
 import { showExerciseProgress } from '../exerciseProgress.js';
 import { pickPlan } from '../syncFormat.js';
+import { isPlannedToday, formatRepeat, dayChips, bindDayChips, DAYS } from '../schedule.js';
+import { planLink } from './plan.js';
 import {
   getLastPerformance, countCompletedSets, workoutVolume, findNewPRs, defaultWorkoutName
 } from '../analytics.js';
@@ -118,12 +120,6 @@ function saveActive() {
 
 // ===== START SCREEN =====
 
-const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-
-export function isPlannedToday(template) {
-  return (template.weekdays || []).includes(WEEKDAYS[new Date().getDay()]);
-}
-
 function renderWorkoutStart(container) {
   document.body.classList.remove('in-workout');
   container.onDataChange = () => {
@@ -155,11 +151,11 @@ function renderWorkoutStart(container) {
       <div class="template-list">
         ${templates.map(t => `
           <div class="template-card" data-template="${escapeHtml(t.id)}">
-            <div class="template-card-main">
+            <a class="template-card-main" href="${planLink(escapeHtml(t.id))}">
               <div class="template-name">${escapeHtml(t.name)}${isPlannedToday(t) ? ' <span class="badge badge-accent">Today</span>' : ''}</div>
-              <div class="template-meta">${(t.weekdays || []).length ? `${t.weekdays.map(d => escapeHtml(capitalize(d.slice(0, 3)))).join(', ')}. ` : ''}${escapeHtml(lastDone(t))}</div>
+              <div class="template-meta">${formatRepeat(t) ? `${formatRepeat(t)}. ` : ''}${escapeHtml(lastDone(t))}</div>
               <div class="template-exercises">${t.exercises.map(e => escapeHtml(e.name)).join(', ')}</div>
-            </div>
+            </a>
             <div class="template-actions">
               <button class="btn ${isPlannedToday(t) ? 'btn-primary' : 'btn-secondary'} btn-sm start-template" data-id="${escapeHtml(t.id)}">Start</button>
               <button class="icon-btn template-menu" data-id="${escapeHtml(t.id)}" aria-label="Options for ${escapeHtml(t.name)}">
@@ -962,10 +958,12 @@ function startElapsedTimer(container) {
 
 // ===== TEMPLATE EDITOR =====
 
-function showTemplateEditor(container, existing = null) {
+// `onDone` draws the page to return to
+export function showTemplateEditor(container, existing = null, onDone = () => renderWorkoutStart(container)) {
   container.onDataChange = null;
   let name = existing?.name || '';
   let notes = existing?.notes || '';
+  const days = new Set(existing?.weekdays);
   const toItem = (ex) => {
     const reps = ex.targetReps || 10;
     return {
@@ -991,6 +989,11 @@ function showTemplateEditor(container, existing = null) {
       <div class="input-group">
         <label class="input-label" for="tpl-name">Template name</label>
         <input type="text" class="input" id="tpl-name" placeholder="e.g. Push Day" maxlength="100" value="${escapeHtml(name)}" autocomplete="off">
+      </div>
+
+      <div class="input-group">
+        <span class="input-label">Repeats every week on</span>
+        ${dayChips(days)}
       </div>
 
       <div class="input-group">
@@ -1045,7 +1048,9 @@ function showTemplateEditor(container, existing = null) {
     nameInput.addEventListener('input', () => { name = nameInput.value; });
     container.querySelector('#tpl-notes').addEventListener('input', (e) => { notes = e.target.value; });
 
-    container.querySelector('#tpl-cancel').addEventListener('click', () => renderWorkoutStart(container));
+    bindDayChips(container, days);
+
+    container.querySelector('#tpl-cancel').addEventListener('click', onDone);
 
     container.querySelector('#tpl-add-exercise').addEventListener('click', () => {
       openExercisePicker({
@@ -1104,6 +1109,7 @@ function showTemplateEditor(container, existing = null) {
         id: existing?.id || generateId('t_'),
         name: finalName,
         notes: notes.trim(),
+        weekdays: DAYS.filter(d => days.has(d)),
         exercises: items.map(ex => ({
           name: ex.name,
           category: ex.category,
@@ -1113,7 +1119,7 @@ function showTemplateEditor(container, existing = null) {
         }))
       });
       showToast(existing ? 'Template updated' : 'Template saved');
-      renderWorkoutStart(container);
+      onDone();
     });
   }
 

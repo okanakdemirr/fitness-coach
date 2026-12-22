@@ -72,6 +72,24 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl) {
       exercises: current.exercises.map((e) => ({ ...normalize(e), logged: e.logged ?? [], last: last[e.name.toLowerCase()] ?? [] }))
     };
   };
+  // Plans repeat weekly on their weekdays; next_date is today unless the plan was already done today
+  const scheduled = () => {
+    const { date: today } = store.today();
+    const history = store.history(200);
+    return store.listWorkouts().map((w) => {
+      const last = history.find((s) => s.workout_id === w.id)?.date ?? null;
+      const start = Date.parse(today);
+      const next = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => new Date(start + n * 864e5))
+        .find((d) => w.weekdays.includes(WEEKDAYS[(d.getUTCDay() + 6) % 7]) && !(d.getTime() === start && last === today));
+      return { ...w, next_date: next?.toISOString().slice(0, 10) ?? null, last_done: last };
+    });
+  };
+  // Days the plan already had stay allowed: the app lets two plans share a day
+  const clashing = (planName, weekdays) => {
+    const own = store.getWorkout(planName)?.weekdays ?? [];
+    return store.listWorkouts().find((w) => w.name.toLowerCase() !== planName.toLowerCase()
+      && w.weekdays.some((d) => weekdays.includes(d) && !own.includes(d)));
+  };
   const pick = (wanted) => wanted ? store.getWorkout(wanted) : store.listWorkouts().find((w) => w.weekdays.includes(store.today().weekday));
   const unknown = (n) => fail(`No workout named "${n}". Saved workouts: ${store.listWorkouts().map((w) => w.name).join(', ') || 'none'}.`);
 
@@ -149,25 +167,41 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl) {
   });
 
   server.registerTool('list_workouts', {
-    title: 'List workouts', description: 'List all saved workout plans with weekdays, exercises, sets, rep ranges or durations, and rest times.',
+    title: 'List workouts', description: 'List all saved workout plans with exercises, sets, rep ranges or durations, rest times and notes. '
+      + 'A plan repeats every week on its weekdays; next_date is when it is due next and last_done when it was last finished. For the weights used last time, call show_workout with its name.',
     inputSchema: {}, annotations: annotations(true)
   }, async () => {
-    const workouts = store.listWorkouts();
-    return ok(JSON.stringify(workouts), { workouts });
+    const list = { today: store.today(), workouts: scheduled() };
+    return ok(JSON.stringify(list), list);
+  });
+
+  server.registerTool('schedule_workout', {
+    title: 'Schedule workout',
+    description: 'Change only the weekdays of a saved plan; its exercises stay as they are. The plan repeats every week on these days until changed.',
+    inputSchema: { workout_name: name, weekdays: z.array(z.enum(WEEKDAYS)).max(7).describe('All days it should have, not only new ones; empty for no fixed day') },
+    annotations: annotations(false, true)
+  }, async ({ workout_name, weekdays }) => {
+    const workout = store.getWorkout(workout_name);
+    if (!workout) return unknown(workout_name);
+    const clash = clashing(workout_name, weekdays);
+    if (clash) return fail(`"${clash.name}" is already scheduled on one of those days. Change its days first.`);
+    const { id, ...plan } = workout;
+    store.saveWorkout({ ...plan, weekdays: WEEKDAYS.filter((d) => weekdays.includes(d)) });
+    return ok(`"${workout_name}" now ${weekdays.length ? 'repeats every week on the chosen days' : 'has no fixed day'}.`, { workout: scheduled().find((w) => w.id === id) });
   });
 
   server.registerTool('save_workout', {
     title: 'Save workout plan',
-    description: 'Create a workout plan, or replace the plan with the same name. When editing, call list_workouts first and send every exercise, not only the changed ones.',
+    description: 'Create a workout plan, or replace the plan with the same name. When editing, call list_workouts first and send every exercise, not only the changed ones. To change only the days, use schedule_workout.',
     inputSchema: {
-      name, weekdays: z.array(z.enum(WEEKDAYS)).max(7).default([]).describe('Days it is scheduled; empty for unscheduled'),
+      name, weekdays: z.array(z.enum(WEEKDAYS)).max(7).default([]).describe('Days it repeats on every week; empty for unscheduled'),
       exercises: z.array(exercise).min(1).max(40),
       notes: z.string().max(2000).optional().describe('Advice for the whole workout, shown to the user while training. Omit to keep the current text; send an empty string to remove it. Advice for one exercise goes in that exercise\'s note')
     }, annotations: annotations(false, true)
   }, async (plan) => {
     const names = plan.exercises.map((e) => e.name.toLowerCase());
     if (new Set(names).size !== names.length) return fail('Each exercise name must appear only once in a workout.');
-    const clash = store.listWorkouts().find((w) => w.name.toLowerCase() !== plan.name.toLowerCase() && w.weekdays.some((d) => plan.weekdays.includes(d)));
+    const clash = clashing(plan.name, plan.weekdays);
     if (clash) return fail(`"${clash.name}" is already scheduled on one of those days.`);
     return ok(`Saved "${plan.name}".`, { workout: store.saveWorkout({
       ...plan, notes: plan.notes ?? store.getWorkout(plan.name)?.notes, exercises: plan.exercises.map(normalize)

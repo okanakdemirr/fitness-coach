@@ -95,6 +95,23 @@ export function checkPassword(db, username, password) {
   return user;
 }
 
+export function setPassword(db, userId, password) {
+  const salt = randomBytes(16).toString('hex');
+  db.prepare('UPDATE users SET salt = ?, hash = ? WHERE id = ?').run(salt, hashPassword(password, salt).toString('hex'), userId);
+}
+
+// One-time token for the page that sets a new password. Asking for a new one cancels the previous.
+export const RESET_TTL = 15 * 60;
+export function createResetToken(db, username) {
+  const users = username ? db.prepare('SELECT id FROM users WHERE username = ?').all(username) : db.prepare('SELECT id FROM users').all();
+  if (users.length !== 1) throw new Error(username ? `No user named "${username}"` : 'Say which user: there is not exactly one');
+  const token = newToken();
+  db.prepare("DELETE FROM oauth_tokens WHERE kind = 'reset' AND user_id = ?").run(users[0].id);
+  db.prepare("INSERT INTO oauth_tokens (hash, kind, client_id, user_id, grant_id, scopes, expires_at) VALUES (?,'reset','fitcoach-reset',?,?,'',?)")
+    .run(sha256(token), users[0].id, randomUUID(), Math.floor(Date.now() / 1000) + RESET_TTL);
+  return token;
+}
+
 // ---------- training data (every query is scoped to one user) ----------
 
 // onSessionChange runs after any write to a session, so rest notifications can be rescheduled

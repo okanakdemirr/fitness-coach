@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { createUser, openDb, trainingStore } from '../src/db.js';
+import { createResetToken, createUser, openDb, trainingStore } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { redirectAllowed } from '../src/auth.js';
 
@@ -224,4 +224,43 @@ test('a plan repeats weekly, reports its next date, and its days change without 
   assert.ok(!(await call('save_workout', plan('B', [today.weekday]))).isError);
   await call('schedule_workout', { workout_name: 'B', weekdays: [] });
   assert.equal((await get('B')).next_date, null);
+});
+
+test('a one-time link sets a new password, and can sign out every device', async () => {
+  const id = createUser(db, 'cem', 'cem-password');
+  const appLogin = (password) => fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'cem', password }) });
+  const reset = (o) => fetch(`${base}/reset`, form(o));
+  const signedIn = async (token) => (await fetch(`${base}/api/push/key`, { headers: { authorization: `Bearer ${token}` } })).status === 200;
+  const { token: device } = await (await appLogin('cem-password')).json();
+  const { token: anas } = await (await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'ana', password: 'ana-password' }) })).json();
+
+  assert.throws(() => createResetToken(db, 'nobody'));
+  assert.throws(() => createResetToken(db)); // more than one user
+  assert.equal((await fetch(`${base}/reset?token=wrong`)).status, 400);
+  assert.equal((await reset({ token: device, password: 'long-enough-1', again: 'long-enough-1' })).status, 400); // other tokens do not count
+
+  const old = createResetToken(db, 'cem');
+  const token = createResetToken(db, 'cem');
+  assert.equal((await fetch(`${base}/reset?token=${old}`)).status, 400);
+  assert.equal(await signedIn(token), false);
+  const page = await fetch(`${base}/reset?token=${token}`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /value="cem" readonly/);
+  assert.equal((await reset({ token, password: 'short', again: 'short' })).status, 400);
+  assert.equal((await reset({ token, password: 'long-enough-1', again: 'long-enough-2' })).status, 400);
+  assert.equal((await reset({ token, password: 'long-enough-1', again: 'long-enough-1' })).status, 200);
+  assert.equal((await reset({ token, password: 'long-enough-3', again: 'long-enough-3' })).status, 400);
+  assert.equal((await appLogin('cem-password')).status, 401);
+  assert.equal((await appLogin('long-enough-1')).status, 200);
+  assert.equal(await signedIn(device), true);
+
+  db.prepare("INSERT INTO push_subs (endpoint, user_id, p256dh, auth, lang) VALUES ('https://web.push.apple.com/cem', ?, 'k', 'a', 'en')").run(id);
+  assert.equal((await reset({ token: createResetToken(db, 'cem'), password: 'long-enough-4', again: 'long-enough-4', everywhere: '1' })).status, 200);
+  assert.equal(await signedIn(device), false);
+  assert.equal(await signedIn(anas), true);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM push_subs WHERE user_id = ?').get(id).n, 0);
+
+  const late = createResetToken(db, 'cem');
+  db.prepare("UPDATE oauth_tokens SET expires_at = 1 WHERE kind = 'reset'").run();
+  assert.equal((await fetch(`${base}/reset?token=${late}`)).status, 400);
 });

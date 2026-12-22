@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { rateLimit } from 'express-rate-limit';
 import { InvalidClientMetadataError, InvalidGrantError, InvalidScopeError, InvalidTargetError, InvalidTokenError }
   from '@modelcontextprotocol/sdk/server/auth/errors.js';
-import { checkPassword, newToken, sha256 } from './db.js';
+import { checkPassword, newToken, setPassword, sha256 } from './db.js';
 
 export const SCOPE = 'training';
 const CODE_TTL = 60;
@@ -126,6 +126,36 @@ export function createAuth(db, resourceUrl) {
       res.set('Cache-Control', 'no-store').redirect(302, to.href);
     });
 
+  // Sets a new password with a one-time link from `cli.js reset-link`, so a forgotten one is no dead end
+  const resetUser = (token) => {
+    const row = typeof token === 'string' && find('reset', token);
+    return row && db.prepare('SELECT id, username FROM users WHERE id = ?').get(row.user_id);
+  };
+  const expired = (res) => sendHtml(res.status(400), '<main><h1>FitCoach</h1><p>This link has expired or was already used. / Bu linkin süresi dolmuş ya da kullanılmış.</p></main>');
+  router.get('/reset', limit(20), (req, res) => {
+    const user = resetUser(req.query.token);
+    if (!user) return expired(res);
+    sendResetPage(res, req.query.token, user.username);
+  });
+  router.post('/reset', express.urlencoded({ extended: false, limit: '10kb' }), limit(20), (req, res) => {
+    const { token, password, again, everywhere } = req.body ?? {};
+    const user = resetUser(token);
+    if (!user) return expired(res);
+    const problem = typeof password !== 'string' || password.length < 10 || password.length > 200 ? 'Use 10 to 200 characters. / 10 ile 200 karakter arası olmalı.'
+      : password !== again ? 'The passwords do not match. / Şifreler aynı değil.' : null;
+    if (problem) return sendResetPage(res.status(400), token, user.username, problem);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      setPassword(db, user.id, password);
+      if (everywhere) {
+        db.prepare('DELETE FROM oauth_tokens WHERE user_id = ?').run(user.id);
+        db.prepare('DELETE FROM push_subs WHERE user_id = ?').run(user.id);
+      } else db.prepare("DELETE FROM oauth_tokens WHERE user_id = ? AND kind = 'reset'").run(user.id);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    sendHtml(res, '<main><h1>FitCoach</h1><p role="status">Your new password is set. You can close this page. / Yeni şifren kaydedildi, bu sayfayı kapatabilirsin.</p></main>');
+  });
+
   // The FitCoach app signs in with a password and keeps one long-lived token per device
   const APP_TTL = 365 * 24 * 60 * 60;
   router.post('/api/login',
@@ -156,21 +186,39 @@ export function createAuth(db, resourceUrl) {
   return { provider, router, requireApp, cleanup };
 }
 
-function sendPage(res, id, redirectUri, failed = false) {
-  const target = new URL(redirectUri);
+const escape = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function sendHtml(res, body, formTarget = '') {
   res.set({
     'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
-    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${target.origin}; frame-ancestors 'none'; base-uri 'none'`
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${formTarget}; frame-ancestors 'none'; base-uri 'none'`
   }).type('html').send(`<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FitCoach</title><style>
 :root{color-scheme:light dark}body{font:16px system-ui;display:grid;place-items:center;min-height:90vh;margin:0;padding:16px}
-form{width:100%;max-width:340px;display:grid;gap:14px}h1{margin:0;font-size:24px}p{margin:0;opacity:.8}
+form,main{width:100%;max-width:340px;display:grid;gap:14px}h1{margin:0;font-size:24px}p{margin:0;opacity:.8}
 label{display:grid;gap:6px;font-size:14px}input,button{font:inherit;padding:12px;border-radius:10px;border:1px solid #8886}
+label.check{grid-template-columns:auto 1fr;gap:10px;align-items:start}
 button{background:#00695c;color:#fff;border:0;font-weight:600}.err{color:#d0452f;opacity:1}</style></head><body>
-<form method="post" action="/login"><h1>FitCoach</h1>
+${body}</body></html>`);
+}
+
+function sendPage(res, id, redirectUri, failed = false) {
+  const target = new URL(redirectUri);
+  sendHtml(res, `<form method="post" action="/login"><h1>FitCoach</h1>
 <p><b>${target.hostname}</b> antrenmanlarını görmek ve düzenlemek istiyor.<br><small>wants to view and edit your workouts.</small></p>
 ${failed ? '<p class="err" role="alert">Kullanıcı adı veya şifre yanlış. / Wrong username or password.</p>' : ''}
 <input type="hidden" name="request" value="${id}">
 <label>Kullanıcı adı / Username<input name="username" autocomplete="username" autocapitalize="none" required autofocus></label>
 <label>Şifre / Password<input name="password" type="password" autocomplete="current-password" required></label>
-<button>Giriş yap ve izin ver / Sign in and allow</button></form></body></html>`);
+<button>Giriş yap ve izin ver / Sign in and allow</button></form>`, target.origin);
+}
+
+function sendResetPage(res, token, username, problem) {
+  sendHtml(res, `<form method="post" action="/reset"><h1>Yeni şifre / New password</h1>
+${problem ? `<p class="err" role="alert">${problem}</p>` : ''}
+<input type="hidden" name="token" value="${escape(token)}">
+<label>Kullanıcı adı / Username<input name="username" autocomplete="username" value="${escape(username)}" readonly></label>
+<label>Yeni şifre, en az 10 karakter / New password, at least 10 characters<input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required autofocus></label>
+<label>Tekrar / Repeat<input name="again" type="password" autocomplete="new-password" minlength="10" maxlength="200" required></label>
+<label class="check"><input type="checkbox" name="everywhere" value="1"><span>Tüm cihazlardan, ChatGPT ve Claude'dan çıkış yap / Sign out all devices, ChatGPT and Claude</span></label>
+<button>Kaydet / Save</button></form>`);
 }

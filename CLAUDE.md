@@ -20,6 +20,7 @@ cd server
 npm install
 npm test          # Builds the chat card, then runs node --test
 ./deploy.sh       # Tests, copies to the MSI (systemd user service `fitcoach`) and restarts
+./reset-password.sh [username]   # Opens a one-time page in the browser to set a new password
 ```
 
 ## Tech Stack

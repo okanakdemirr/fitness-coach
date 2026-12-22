@@ -45,7 +45,9 @@ PUBLIC_URL=https://your-server.example APP_ORIGINS=https://your-app.example npm 
 - **App:** build it with `VITE_API_URL=https://your-server.example`, then sign in under Settings.
 - **ChatGPT or Claude:** add `https://your-server.example/mcp` as a custom connector and sign in.
 
-`server/deploy.sh` is the script for my own machine; `server/fitcoach.service` is an example systemd unit.
+To change a password, or if you forget it, run `PUBLIC_URL=https://your-server.example node src/cli.js reset-link` on the server. It prints a link that works once, for 15 minutes.
+
+`server/deploy.sh` and `server/reset-password.sh` are the scripts for my own machine; `server/fitcoach.service` is an example systemd unit.
 
 ## Tech stack
 

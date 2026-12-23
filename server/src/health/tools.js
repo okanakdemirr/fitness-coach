@@ -2,7 +2,7 @@
 // Every answer says when its data was measured and synced, and why a value is missing.
 import { z } from 'zod';
 import { CATEGORIES, SECTIONS } from './categories.js';
-import { MIN_HISTORY, compare, trend, usualRange } from './analysis.js';
+import { MIN_HISTORY, compare, median, performance, rankCorrelation, regularity, trend, usualRange } from './analysis.js';
 import { addDays } from './health.js';
 
 export const HEALTH_INSTRUCTIONS = ' The user also connected a watch; the health tools read its data. Say how old the data is when it matters, using device_synced_at and measured_to. '
@@ -143,7 +143,15 @@ export function registerHealthTools(server, health, store, timezone) {
   });
   oneDaySeries('get_heart_rate', 'Get heart rate', 'Resting, lowest and highest heart rate of one day, optionally hour by hour or every two minutes.', 'heart', health.heartRate);
   daily('get_hrv', 'Get HRV', 'Overnight heart rate variability per day: average, weekly average, the watch\'s own status and the range it considers usual for this person. The date is the morning after the night.', 'hrv');
-  daily('get_sleep', 'Get sleep', 'Sleep per night: bedtime, wake time, duration, stages, score. The date is the morning the user woke up, so "last night" is today. There is no minute-by-minute stage timeline.', 'sleep');
+  daily('get_sleep', 'Get sleep', 'Sleep per night: bedtime, wake time, duration, stages, score. The date is the morning the user woke up, so "last night" is today. With 7 or more nights it also tells how regular bedtime and wake time are. There is no minute-by-minute stage timeline.', 'sleep', (rows) => {
+    const times = (key) => rows.filter((r) => r[key]).map((r) => (Number(r[key].slice(11, 13)) * 60 + Number(r[key].slice(14, 16)) + 720) % 1440);
+    const show = (key) => {
+      const r = regularity(times(key));
+      const m = r && (Math.round(r.median) + 720) % 1440;
+      return r && { median_time: `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`, usual_shift_min: r.usual_shift_min };
+    };
+    return { days: rows, regularity: rows.length < 7 ? null : { nights: rows.length, bedtime: show('from'), wake_time: show('to') } };
+  });
   oneDaySeries('get_body_battery', 'Get Body Battery', 'Garmin\'s energy estimate (5 to 100) for one day: lowest, highest, latest, charged and drained, optionally hour by hour.', 'body_battery', health.bodyBattery);
   daily('get_stress', 'Get stress', 'Stress per day (0 to 100, from heart rate variability while awake) and minutes at each level. Only daily values exist; the source gives no values within a day.', 'stress');
   daily('get_daily_activity', 'Get daily activity', 'Steps, distance, floors, calories and intensity minutes per day, plus the newest VO2 max estimate. Today is still in progress.', 'activity', (rows) => {
@@ -260,6 +268,82 @@ export function registerHealthTools(server, health, store, timezone) {
       if (problem) return fail(problem);
       const list = health.activities(addDays(from, -1), addDays(to, 2)).filter((a) => { const d = local(a.started_at).slice(0, 10); return d >= from && d <= to; });
       return answer(wrap({ from, to, activities: list.slice(0, 50).map(show), total: list.length, note: 'A workout done without starting an activity on the watch does not appear here.' }, list));
+    });
+
+  const AROUND = ['hrv', 'resting_heart_rate', 'sleep_duration'];
+  const MIN_NIGHTS = 5;
+  const MIN_WORKOUTS = 12;
+
+  // The night and morning after a workout against the ones before it, next to the same comparison on days without training
+  function aroundTraining(days, from, sessions) {
+    const trained = new Set(sessions.map((s) => s.date));
+    if (health.allows('activity')) for (const a of health.activities(addDays(from, -1), addDays(today(), 2))) if (a.duration_s >= 1200) trained.add(local(a.started_at).slice(0, 10));
+    const list = dates(from, addDays(today(), -1));
+    return AROUND.map((name) => {
+      const m = METRICS[name];
+      if (!permitted(m)) return { metric: name, reason: 'not_permitted' };
+      const change = (d) => { const a = value(days, d, m), b = value(days, addDays(d, 1), m); return a === null || b === null ? null : b - a; };
+      const of = (wanted) => {
+        const v = list.filter((d) => trained.has(d) === wanted).map(change).filter((x) => x !== null);
+        return { days: v.length, median_change: v.length >= MIN_NIGHTS ? median(v) : null };
+      };
+      const last = sessions.at(-1)?.date;
+      const after = of(true);
+      return {
+        metric: name, unit: m.unit, after_training_days: after, after_other_days: of(false),
+        last_workout: last ? { date: last, before: value(days, last, m), after: value(days, addDays(last, 1), m) } : null,
+        ...(after.days < MIN_NIGHTS && { reason: `needs ${MIN_NIGHTS} training days with data on both sides` })
+      };
+    });
+  }
+
+  function recoveryAndPerformance(days, from, sessions) {
+    const scored = performance(sessions).filter((p) => p.percent !== null && p.date >= from);
+    return {
+      performance: 'percent against the previous 3 to 5 times the same exercises were done in the same plan', workouts: scored.slice(-10),
+      relations: AROUND.map((name) => {
+        const m = METRICS[name];
+        if (!permitted(m)) return { metric: name, relation: 'unknown', reason: 'not_permitted' };
+        const pairs = scored.map((p) => [value(days, p.date, m), p.percent]).filter(([v]) => v !== null);
+        if (pairs.length < MIN_WORKOUTS) return { metric: name, workouts: pairs.length, relation: 'unknown', reason: `needs ${MIN_WORKOUTS} comparable workouts` };
+        const r = rankCorrelation(pairs);
+        return { metric: name, workouts: pairs.length, rank_correlation: r, relation: r === null || Math.abs(r) < 0.5 ? 'none_seen' : r > 0 ? 'higher_together_with_better_workouts' : 'lower_together_with_better_workouts' };
+      }),
+      note: 'Seen together, not proof of a cause.'
+    };
+  }
+
+  function fitness(days, from) {
+    const recent = [...days].filter(([d]) => d >= from);
+    const estimates = recent.filter(([, d]) => d.vo2max).map(([date, d]) => ({ date, value: d.vo2max.value }));
+    const efforts = recent.flatMap(([date, d]) => (d.efforts ?? []).map((e) => ({ date, ...e })));
+    const groups = Object.values(Object.groupBy(efforts, (e) => `${e.exercise}|${e.minutes}`));
+    return {
+      vo2max: { allowed: health.allows('activity'), first: estimates[0] ?? null, latest: estimates.at(-1) ?? null, note: SPARSE },
+      same_effort: groups.map((g) => {
+        const bpm = g.map((e) => e.avg_bpm);
+        const change = g.length >= 6 ? median(bpm.slice(-3)) - median(bpm.slice(0, 3)) : null;
+        return {
+          exercise: g[0].exercise, minutes: g[0].minutes, times: g.length, heart_rate: g.slice(-10).map(({ date, avg_bpm }) => ({ date, avg_bpm })), change_bpm: change,
+          direction: change === null ? 'unknown' : Math.abs(change) < 4 ? 'steady' : change < 0 ? 'lower_heart_rate' : 'higher_heart_rate', ...(change === null && { reason: 'needs 6 times' })
+        };
+      }),
+      note: 'same_effort is the average heart rate in the second half of a timed set such as the walk after a workout. A lower one at the same speed and incline suggests better fitness; FitCoach does not know whether speed and incline were the same. Heat, caffeine and tiredness also change it.'
+    };
+  }
+
+  tool('get_training_insights', 'Get training insights',
+    'How training and recovery go together over a longer time: HRV, resting heart rate and sleep in the night after training compared with the night before; whether workouts went better after certain nights; and fitness signs (VO2 max, heart rate at the same effort). Each part says when there is not enough data yet. Everything is an observation about this one person: say "seen together", never "caused by".',
+    { days: z.union([z.literal(30), z.literal(90), z.literal(180), z.literal(365)]).default(90) }, ({ days: length }) => {
+      const from = addDays(today(), 1 - length);
+      const days = health.days(from, today());
+      const all = store.history(1000).reverse(); // older ones are needed to compare with
+      const sessions = all.filter((s) => s.date >= from);
+      const { missing, coverage, ...rest } = envelope({
+        days: length, days_with_data: days.size, workouts: sessions.length,
+        around_training: aroundTraining(days, from, sessions), performance_and_recovery: recoveryAndPerformance(days, from, all), fitness: fitness(days, from)
+      }, { from, to: today(), days, sections: ['heart', 'sleep', 'activity'] });
+      return answer(rest);
     });
 
   tool('get_health_data_freshness', 'Get health data freshness', 'When the watch last synced, when FitCoach last read it, the newest day of every metric, what the user allowed, and when the key expires.', {}, () => {

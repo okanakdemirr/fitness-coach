@@ -1,7 +1,7 @@
 // Optional health data from a watch account: consent, encrypted storage and reading it in on a schedule.
 // Nothing here runs for people who have not connected one, and a failing source never touches the training data.
 // `source` = { name, title, open(key) }; the only one is garmin/client.js.
-import { localTime } from '../db.js';
+import { localTime, trainingStore } from '../db.js';
 import { createVault } from './vault.js';
 import { CATEGORIES, permittedActivity, permittedDay } from './categories.js';
 
@@ -58,12 +58,37 @@ export function createHealth(db, { dir, source, now = () => new Date(), pollMs =
   // True while the connection a sync started with is still the current one
   const same = (userId, src) => { const s = row(userId); return Boolean(s?.connected) && s.consent_at === src.consent_at; };
 
+  // Heart rate at the end of timed sets, such as the walk after a workout: the same work at a lower
+  // heart rate is a sign of better fitness. Only the average is kept. null when it could not be read.
+  async function measureEfforts(userId, connection, from, to, allows) {
+    const found = new Map();
+    if (!allows('heart')) return found;
+    const sets = trainingStore(db, userId).timedSets(from, to).filter((s) => s.seconds >= 6 * 60);
+    for (const date of new Set(sets.map((s) => s.date))) {
+      let points;
+      try { points = await connection.heartRate(date); } catch (e) {
+        if (e.code !== 'unavailable') throw e;
+        return null;
+      }
+      const list = sets.filter((s) => s.date === date).flatMap(({ exercise, seconds, at }) => {
+        // The second half, when the heart rate has settled
+        const bpm = points.filter(([t]) => t > at - seconds * 500 && t <= at).map((p) => p[1]);
+        return bpm.length >= 2 ? [{ exercise, minutes: Math.round(seconds / 60), avg_bpm: Math.round(bpm.reduce((a, b) => a + b) / bpm.length) }] : [];
+      });
+      if (list.length) found.set(date, list);
+    }
+    return found;
+  }
+
   // Reads one range and stores it. Safe to repeat. Returns false when part of the answer was missing.
   async function copy(userId, src, from, to) {
     const allows = allowed(src);
     const connection = open(userId, src);
     const { days, missing } = await connection.days(from, to, allows);
     let activities = [];
+    const efforts = await measureEfforts(userId, connection, from, to, allows);
+    if (!efforts) missing.push('efforts');
+    for (const [date, list] of efforts ?? []) if (days.has(date)) days.get(date).efforts = list;
     let failed = missing.length > 0;
     if (allows('activity')) {
       try { activities = await connection.activities(from, to); } catch (e) {

@@ -14,7 +14,7 @@ import { createMcpServer } from '../src/mcp.js';
 import { createGarmin } from '../src/garmin/client.js';
 import { mapDays, utc } from '../src/garmin/map.js';
 import { addDays } from '../src/health/health.js';
-import { compare, median, trend, usualRange } from '../src/health/analysis.js';
+import { compare, median, performance, rankCorrelation, regularity, trend, usualRange } from '../src/health/analysis.js';
 
 const KEY = `key-${'a'.repeat(40)}`;
 const OTHER_KEY = `key-${'b'.repeat(40)}`;
@@ -329,9 +329,61 @@ test('recovery compares with the person\'s own days and gives no score; every to
   assert.deepEqual(state, { hrv: 'lower_than_usual', resting_heart_rate: 'higher_than_usual', sleep_duration: 'usual', sleep_score: 'usual', body_battery_high: 'usual', training_load_7_days: 'unknown' });
   const trends = (await call('get_health_trends', { days: 90, metrics: ['steps', 'stress', 'hrv'] })).data.metrics;
   assert.deepEqual(trends.map((m) => m.direction), ['steady', 'unknown', 'steady']);
-  const added = (await tools()).filter((t) => /^get_(health|heart|hrv|sleep|body_battery|stress|daily|recovery|activity)/.test(t));
-  assert.equal(added.length, 11);
+  const added = (await tools()).filter((t) => /^get_(health|heart|hrv|sleep|body_battery|stress|daily|recovery|activity|training)/.test(t));
+  assert.equal(added.length, 12);
   for (const t of added) assert.ok(!(await call(t)).error, t);
+});
+
+test('insights: nights around training, workouts against sleep, heart rate at the same effort', async () => {
+  const id = users.ana;
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+  const store = trainingStore(db, id);
+  const session = (n, extra) => ({ id: `i${n}`, name: 'A', date: addDays(TODAY, -2 * n), started_at: new Date(at(addDays(TODAY, -2 * n), '09:30')).toISOString(), ended_at: new Date(at(addDays(TODAY, -2 * n), '10:20')).toISOString(),
+    exercises: [{ name: 'Bench', type: 'reps', logged: [{ set: 1, weight_kg: 40, reps: 10 }] }], ...extra });
+  store.sync({ since: 0, workouts: [], sessions: Array.from({ length: 16 }, (_, i) => session(i + 1)) });
+  // The end of a timed set, as the fake heart rate has points at 10:00 and 10:02
+  for (let n = 1; n <= 6; n++) db.prepare('UPDATE sessions SET set_times = ? WHERE id = ?').run(JSON.stringify([{ exercise: 'Walk', set: 1, seconds: 600, at: at(addDays(TODAY, -2 * n), '10:03') }]), `i${n}`);
+  await connect();
+  const { call } = await assistant();
+  const { data } = await call('get_training_insights');
+  assert.equal(data.workouts, 16);
+  assert.deepEqual(data.around_training.map((m) => [m.metric, m.after_training_days.median_change]), [['hrv', 0], ['resting_heart_rate', 0], ['sleep_duration', 0]]);
+  assert.deepEqual(data.performance_and_recovery.relations.map((r) => [r.workouts, r.relation]), [[13, 'none_seen'], [13, 'none_seen'], [13, 'none_seen']]);
+  const [walk] = data.fitness.same_effort;
+  assert.deepEqual([walk.times, walk.heart_rate[0].avg_bpm, walk.direction], [6, 70, 'steady']);
+  assert.deepEqual((await call('get_sleep')).data.regularity, { nights: 7, bedtime: { median_time: '23:30', usual_shift_min: 0 }, wake_time: { median_time: '07:00', usual_shift_min: 0 } });
+  // Without the heart category nothing is measured or kept
+  await health.connect(id, { categories: ['sleep'], keyExpires: '2030-01-01' });
+  await health.idle();
+  const less = (await (await assistant()).call('get_training_insights')).data;
+  assert.deepEqual([less.fitness.same_effort, less.around_training[0].reason], [[], 'not_permitted']);
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+});
+
+test('the server remembers when a timed set ended, without showing it to devices', () => {
+  const id = createUser(db, 'eve', 'eve-password');
+  const store = trainingStore(db, id);
+  const walk = { name: 'Walk', type: 'timed', sets: 1, duration_seconds: 600 };
+  store.saveWorkout({ name: 'W', weekdays: [], exercises: [walk, { ...walk, name: 'Bike' }] });
+  const timed = () => store.timedSets(TODAY, TODAY).map((t) => t.exercise);
+  const s = store.startSession(store.getWorkout('W'));
+  const ends = Date.now() - 60000;
+  store.setTimer(s.exercises[0], 1, { ends_at: ends });
+  store.updateSession(s);
+  // A phone sends the logged set later: the timer still tells when it ended
+  const rev = store.sync({ since: 0, workouts: [], sessions: [] }).rev;
+  const { timers, ...first } = s.exercises[0];
+  const done = { ...s, exercises: [{ ...first, logged: [{ set: 1, duration_seconds: 600 }] }, s.exercises[1]] };
+  const answer = store.sync({ since: rev, workouts: [], sessions: [done] });
+  assert.equal(JSON.stringify(answer).includes('set_times'), false);
+  store.finishSession(store.activeSession());
+  assert.deepEqual(timed(), ['Walk']);
+  assert.equal(store.timedSets(TODAY, TODAY)[0].at, ends);
+  // Everything at once and no timers: the end is unknown
+  const t = store.startSession(store.getWorkout('W'));
+  store.updateSession({ ...t, exercises: t.exercises.map((e) => ({ ...e, logged: [{ set: 1, duration_seconds: 600 }] })) });
+  store.finishSession(store.activeSession());
+  assert.equal(timed().length, 1);
 });
 
 test('old days are deleted after 400 days', async () => {
@@ -348,6 +400,13 @@ test('calculations: medians, odd days, too little history', () => {
   assert.deepEqual([usual.low, usual.high], [48, 52]);
   assert.deepEqual([compare(null, usual), compare(50, null), compare(47, usual)], ['unknown', 'unknown', 'lower_than_usual']);
   assert.equal(trend([1, null, null, null, 5, 6, 7], Array(7).fill(1), 1).direction, 'unknown');
+  assert.equal(regularity(Array(6).fill(700)), null);
+  assert.deepEqual(regularity([690, 690, 690, 700, 720, 750, 750]), { median: 700, usual_shift_min: 10 });
+  assert.equal(rankCorrelation([[1, 10], [2, 20], [3, 30]]), 1);
+  assert.equal(rankCorrelation([[1, 5], [2, 5]]), null);
+  const workout = (name, kg) => ({ name, date: 'd', exercises: [{ name: 'Bench', logged: [{ set: 1, weight_kg: kg, reps: 0 }, { set: 2, weight_kg: kg, reps: 10 }] }] });
+  // A light plan is never compared with a heavy one
+  assert.deepEqual(performance([...Array(3).fill(workout('A', 40)), workout('Light', 20), workout('A', 44)]).map((p) => p.percent), [null, null, null, null, 10]);
   assert.equal(trend(Array(7).fill(10), Array(7).fill(5), 2).direction, 'up');
 });
 

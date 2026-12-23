@@ -10,7 +10,7 @@ export const CATEGORIES = {
 // The category of each section of a day. `measured` is only the time range, so it always stays.
 export const SECTIONS = {
   measured: null, heart: 'heart', hrv: 'heart', respiration: 'heart', sleep: 'sleep',
-  activity: 'activity', vo2max: 'activity', stress: 'stress', body_battery: 'stress', oxygen: 'oxygen'
+  activity: 'activity', vo2max: 'activity', efforts: 'heart', stress: 'stress', body_battery: 'stress', oxygen: 'oxygen'
 };
 // Fields that sit in one section but tell about another category
 const BORROWED = { avg_bpm: 'heart', max_bpm: 'heart', zone_seconds: 'heart', avg_respiration_per_min: 'heart', avg_oxygen_pct: 'oxygen', avg_stress: 'stress', body_battery_change: 'stress' };

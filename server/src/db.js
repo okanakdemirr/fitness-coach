@@ -93,6 +93,15 @@ function migrate(db) {
       COMMIT;
     `);
   }
+  // v4: when timed sets ended, as the server saw it. Not part of a session's data, so devices neither see nor overwrite it.
+  if (user_version < 4) {
+    db.exec(`
+      BEGIN;
+      ALTER TABLE sessions ADD COLUMN set_times TEXT;
+      PRAGMA user_version = 4;
+      COMMIT;
+    `);
+  }
 }
 
 // ---------- users ----------
@@ -164,6 +173,24 @@ export function trainingStore(db, userId, onSessionChange = () => {}) {
   const parseRecord = (row) => row && { id: row.id, data: JSON.parse(row.data) };
   const sessionData = ({ exercises, notes, rest_ends_at, workout_id }) => JSON.stringify({ exercises, notes, rest_ends_at, workout_id });
 
+  // Remembers when each timed set ended. Call it before the new data is written. Several sets that arrive
+  // at once come from a phone that was offline, so only those with a timer have a known end.
+  function noteTimes({ id, exercises }) {
+    const row = db.prepare('SELECT data, set_times FROM sessions WHERE id = ? AND user_id = ? AND ended_at IS NULL').get(id, userId);
+    if (!row) return;
+    const before = JSON.parse(row.data).exercises;
+    const times = JSON.parse(row.set_times ?? '[]');
+    const fresh = exercises.flatMap((e) => {
+      const old = before.find((b) => b.name === e.name);
+      return e.logged.filter((s) => !old?.logged.some((o) => o.set === s.set)).map((s) => ({ e, s, ends: old?.timers?.find((t) => t.set === s.set)?.ends_at }));
+    });
+    for (const { e, s, ends } of fresh) {
+      if (e.type !== 'timed' || !s.duration_seconds || (!ends && fresh.length > 1)) continue;
+      times.push({ exercise: e.name, set: s.set, seconds: s.duration_seconds, at: Math.min(ends ?? Infinity, Date.now()) });
+    }
+    if (times.length) db.prepare('UPDATE sessions SET set_times = ? WHERE id = ?').run(JSON.stringify(times), id);
+  }
+
   const store = {
     today() {
       const { date, weekday } = localTime(timezone);
@@ -188,6 +215,7 @@ export function trainingStore(db, userId, onSessionChange = () => {}) {
       return store.activeSession();
     },
     updateSession(session) {
+      noteTimes(session);
       db.prepare('UPDATE sessions SET data = ?, rev = ? WHERE id = ? AND user_id = ?').run(sessionData(session), nextRev(), session.id, userId);
       onSessionChange(userId);
     },
@@ -196,6 +224,9 @@ export function trainingStore(db, userId, onSessionChange = () => {}) {
         .run(sessionData({ ...session, rest_ends_at: 0, exercises: session.exercises.map(({ timers, ...e }) => e) }), new Date().toISOString(), nextRev(), session.id, userId);
       onSessionChange(userId);
     },
+    // Timed sets with a known end, of finished workouts that started in this range
+    timedSets: (from, to) => db.prepare('SELECT date, set_times FROM sessions WHERE user_id = ? AND ended_at IS NOT NULL AND NOT deleted AND set_times IS NOT NULL AND date BETWEEN ? AND ?')
+      .all(userId, from, to).flatMap((r) => JSON.parse(r.set_times).map((t) => ({ date: r.date, ...t }))),
     // Records a set, or corrects it, and starts its rest from `at`. The caller saves the session.
     logSet(session, ex, entry, at = Date.now()) {
       const isNew = !ex.logged.some((s) => s.set === entry.set);
@@ -309,6 +340,7 @@ export function trainingStore(db, userId, onSessionChange = () => {}) {
         db.prepare('UPDATE sessions SET ended_at = ?, deleted = ?, rev = ? WHERE id = ?').run(new Date().toISOString(), Number(empty), nextRev(), other.id);
       }
     }
+    noteTimes(s);
     db.prepare(`INSERT INTO sessions (id, user_id, name, date, started_at, ended_at, data, rev) VALUES (?,?,?,?,?,?,?,?)
       ON CONFLICT (id) DO UPDATE SET name = excluded.name, date = excluded.date, started_at = excluded.started_at,
         ended_at = excluded.ended_at, data = excluded.data, rev = excluded.rev, deleted = 0`)

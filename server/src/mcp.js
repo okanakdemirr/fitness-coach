@@ -4,6 +4,7 @@ import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mc
 import { z } from 'zod';
 import { trainingStore } from './db.js';
 import { reminder } from './api.js';
+import { HEALTH_INSTRUCTIONS, registerHealthTools } from './health/tools.js';
 
 const widgetHtml = readFileSync(new URL('../dist/widget.html', import.meta.url), 'utf8');
 // Hosts cache by URI, so the URI changes whenever the widget does
@@ -44,8 +45,9 @@ const annotations = (readOnlyHint, destructiveHint = false, idempotentHint = tru
 const ok = (text, structuredContent) => ({ content: [{ type: 'text', text }], structuredContent });
 const fail = (text) => ({ isError: true, content: [{ type: 'text', text }] });
 
-export function createMcpServer(db, userId, onSessionChange, publicUrl) {
+export function createMcpServer(db, userId, onSessionChange, publicUrl, health) {
   const store = trainingStore(db, userId, onSessionChange);
+  const watch = health?.reader(userId); // null unless this person connected a watch
   const server = new McpServer({
     name: 'fitcoach', title: 'FitCoach', version: '0.1.0',
     icons: [{ src: new URL('/icon.png', publicUrl).href, mimeType: 'image/png', sizes: ['512x512'] }]
@@ -54,7 +56,7 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl) {
       + 'Before giving training advice or changing a plan, call get_coach_notes: it holds the user\'s injuries, limits, goals and preferences. '
       + 'When the user mentions their own current body weight or height, record it with log_body. '
       + 'Use show_workout to display a workout; its card lets the user start, enter weights and time rests without chatting. '
-      + 'Only save plans the user asked for or approved.'
+      + 'Only save plans the user asked for or approved.' + (watch ? HEALTH_INSTRUCTIONS : '')
   });
 
   // State the card renders: the active session, or a planned workout, or a rest day
@@ -333,5 +335,6 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl) {
     return n ? ok(`Deleted ${n} note(s).`, { notes: coachNotes() }) : fail('No note has one of those ids.');
   });
 
+  if (watch) registerHealthTools(server, watch, store, db.prepare('SELECT timezone FROM users WHERE id = ?').get(userId).timezone);
   return server;
 }

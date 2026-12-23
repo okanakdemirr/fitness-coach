@@ -16,6 +16,7 @@ With the server:
 - **Sync** between devices
 - **Notifications** when a rest ends, and for reminders such as meals
 - **ChatGPT and Claude** can start workouts, log sets, edit and schedule plans, and read your history over MCP
+- **Garmin watch (optional):** ask them about your sleep, heart rate, HRV and recovery
 
 ## Development
 
@@ -46,6 +47,8 @@ PUBLIC_URL=https://your-server.example APP_ORIGINS=https://your-app.example npm 
 - **ChatGPT or Claude:** add `https://your-server.example/mcp` as a custom connector and sign in.
 
 To change a password, or if you forget it, run `PUBLIC_URL=https://your-server.example node src/cli.js reset-link` on the server. It prints a link that works once, for 15 minutes.
+
+To connect a Garmin watch, sign in to the app and open Settings > Watch. You need a personal API key from Garmin Connect. It is meant for your own data only, so everyone should run their own server. FitCoach only reads. Health data is encrypted with keys in `data/health-keys`, which are not part of the database: copying the database alone does not copy readable health data.
 
 `server/deploy.sh` and `server/reset-password.sh` are the scripts for my own machine; `server/fitcoach.service` is an example systemd unit.
 

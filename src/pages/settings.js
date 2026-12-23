@@ -2,6 +2,7 @@ import { store } from '../store.js';
 import { showToast, confirmDialog, escapeHtml, todayStr, showModal } from '../utils.js';
 import { applyTheme } from '../theme.js';
 import { account, api, belongsToOther, isSignedIn, signIn, signOut, startSession, syncStatus } from '../sync.js';
+import { renderHealthConnection } from '../healthConnection.js';
 import { disablePush, enablePush, pushEnabled, pushSupported } from '../push.js';
 
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
@@ -106,6 +107,8 @@ export function settingsPage(container) {
       ` : ''}
     </div>
 
+    <div id="watch-section"></div>
+
     <p class="section-title">Your data</p>
     <div class="settings-group">
       <button class="settings-item clickable" id="export-data">
@@ -144,6 +147,7 @@ export function settingsPage(container) {
   `;
 
   renderAccount(container);
+  renderHealthConnection(container.querySelector('#watch-section'));
   window.removeEventListener('fitcoach:sync', onSync);
   window.addEventListener('fitcoach:sync', onSync);
 

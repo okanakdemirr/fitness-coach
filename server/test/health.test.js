@@ -101,7 +101,7 @@ const fake = createServer(async (req, res) => {
 });
 
 // ---------- FitCoach ----------
-let dir, db, http, base, health, logs = [];
+let dir, db, http, base, health, importWorkouts, logs = [], pushed = [];
 const users = {};
 const listen = async (server) => { server.listen(0, '127.0.0.1'); await new Promise((r) => server.once('listening', r)); return `http://127.0.0.1:${server.address().port}`; };
 const original = { log: console.log, error: console.error };
@@ -113,8 +113,8 @@ before(async () => {
   db = openDb(':memory:');
   http = createServer();
   base = await listen(http);
-  const created = createApp(db, base, { health: { dir: join(dir, 'keys'), source: { name: 'garmin', title: 'Garmin', open: createGarmin({ baseUrl: url, retryDelays: [1, 1] }) } } });
-  health = created.health;
+  const created = createApp(db, base, { send: async (_sub, payload) => { pushed.push(JSON.parse(payload)); }, health: { dir: join(dir, 'keys'), source: { name: 'garmin', title: 'Garmin', open: createGarmin({ baseUrl: url, retryDelays: [1, 1] }) } } });
+  ({ health, importWorkouts } = created);
   http.on('request', created.app);
   for (const name of ['ana', 'ben']) users[name] = createUser(db, name, `${name}-password`);
 });
@@ -447,6 +447,7 @@ test('a workout recorded only on the watch is added once, with the sets as they 
   assert.match((await call('add_watch_workout', { activity_id: '987' })).error, /cannot be reached/);
 });
 
+const importedFiles = () => garmin.requests.filter((r) => r.includes('download-service')).length;
 test('a workout started from the FitCoach app on the watch comes back under its own names', async () => {
   const id = users.ana;
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
@@ -467,7 +468,37 @@ test('a workout started from the FitCoach app on the watch comes back under its 
       ['Isınma', [{ set: 1, duration_seconds: 300 }]], ['Rope Triceps Pushdown', [{ set: 1, weight_kg: 20, reps: 10 }, { set: 2, weight_kg: 20, reps: 9 }]],
       ['Özel hareket', [{ set: 1, reps: 12 }]], ['Eğimli yürüyüş', [{ set: 1, duration_seconds: 600 }]]
     ]);
-  } finally { garmin.file = null; }
+
+    // It follows a FitCoach plan, so the next round adds it and tells the phone, once
+    pushed = [];
+    db.prepare("INSERT INTO push_subs (endpoint, user_id, p256dh, auth, lang) VALUES ('https://web.push.apple.com/x', ?, 'a', 'b', 'tr')").run(id);
+    store.startSession(store.getWorkout('From FitCoach'));
+    db.prepare('UPDATE sessions SET started_at = ? WHERE user_id = ?').run(new Date(at(TODAY, '10:30')).toISOString(), id);
+    await health.poll(importWorkouts);
+    assert.equal(pushed.length, 0); // the same workout is still open in FitCoach
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    await health.poll(importWorkouts);
+    await health.poll(importWorkouts);
+    assert.deepEqual(store.history(5).map((s) => [s.id, s.name]), [['watch-987', 'From FitCoach']]);
+    assert.deepEqual(pushed.map((p) => [p.title, p.body]), [['⌚ From FitCoach geçmişe eklendi', 'Saatinden 5 set geldi.']]);
+
+    // Deleted by the user: it does not come back by itself
+    store.sync({ since: 1e9, workouts: [], sessions: [{ id: 'watch-987', deleted: true }] });
+    await health.poll(importWorkouts);
+    assert.deepEqual([store.history(5).length, pushed.length], [0, 1]);
+
+    // Not one of the plans: it waits for the user, and its file is read only once
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    store.deleteWorkout('From FitCoach');
+    garmin.requests = [];
+    await health.poll(importWorkouts);
+    await health.poll(importWorkouts);
+    assert.deepEqual([store.history(5).length, importedFiles()], [0, 1]);
+    assert.equal((await (await app())('/health/workouts')).workouts.length, 1);
+  } finally {
+    garmin.file = null;
+    db.prepare('DELETE FROM push_subs WHERE user_id = ?').run(id);
+  }
 });
 
 test('reading activity files: single sets, rests left out, damaged files refused', () => {

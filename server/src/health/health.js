@@ -262,10 +262,13 @@ export function createHealth(db, { dir, source, now = () => new Date(), pollMs =
   }
 
   // Called every few minutes; one person after the other, to stay gentle with the source
-  async function poll() {
+  async function poll(then = async () => {}) {
     const users = db.prepare('SELECT user_id FROM health_sources WHERE connected = 1').all();
     for (const { user_id } of users) {
-      if ((waits.get(user_id)?.until ?? 0) <= now().getTime()) await start(user_id);
+      if ((waits.get(user_id)?.until ?? 0) <= now().getTime()) {
+        await start(user_id);
+        await then(user_id).catch((e) => console.error('watch import failed:', e.name, e.message));
+      }
     }
   }
 

@@ -1,9 +1,12 @@
-// Brings strength workouts that were only recorded on the watch into the training log, when the user asks.
+// Brings strength workouts that were only recorded on the watch into the training log: those that follow a FitCoach
+// plan by themselves (createAutoImport), others when the user asks.
 // Sets, reps and weights are training data and stay; heart rate and calories are never copied into a workout.
+
+import { trainingStore } from '../db.js';
 
 const plain = (s) => (s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const sessionId = (a) => `watch-${a.id}`;
-const failure = (message) => Object.assign(new Error(message), { status: 409, readable: true });
+const failure = (message, more) => Object.assign(new Error(message), { status: 409, readable: true, ...more });
 
 // The FitCoach workout that ran at the same time
 export function workoutFor(a, sessions) {
@@ -43,7 +46,7 @@ export function createImporter(watch, store) {
     const same = workoutFor(a, store.history(400));
     if (same) throw failure(`Already in FitCoach as "${same.name}" on ${same.date}. Nothing was added.`);
     const active = store.activeSession();
-    if (active && Date.parse(active.started_at) < Date.parse(a.started_at) + a.elapsed_s * 1000) throw failure(`"${active.name}" is still in progress in FitCoach. Finish it first.`);
+    if (active && Date.parse(active.started_at) < Date.parse(a.started_at) + a.elapsed_s * 1000) throw failure(`"${active.name}" is still in progress in FitCoach. Finish it first.`, { later: true });
     const recorded = await watch.workout(id, localDate(a.started_at));
     if (!recorded.sets.length) throw failure('The watch recorded no sets in this activity.');
 
@@ -120,4 +123,32 @@ export function createImporter(watch, store) {
   }
 
   return { open, read, add, during };
+}
+
+// Adds what was done after a FitCoach plan without asking, and tells the phone. Never twice, and not again
+// after the user deleted it. The rest stays in the app's "Only on your watch" list.
+export function createAutoImport(db, health, notifier) {
+  const settled = new Set(); // read before and nothing to add, so the file is not fetched every few minutes
+  return async function run(userId) {
+    const watch = health.reader(userId);
+    if (!watch) return;
+    const store = trainingStore(db, userId, notifier.schedule);
+    const importer = createImporter(watch, store);
+    const waiting = () => importer.open(2).filter((a) => !store.knowsSession(sessionId(a)));
+    for (const { id } of waiting()) {
+      const key = `${userId}|${id}`;
+      if (settled.has(key)) continue;
+      let found;
+      try { found = await importer.read(id); } catch (e) {
+        if (!e.readable) return; // the source cannot be reached: next round
+        if (!e.later) settled.add(key);
+        continue;
+      }
+      const sets = found.session.exercises.reduce((n, e) => n + e.logged.length, 0);
+      if (!found.report.fitcoach_plan || !sets) { settled.add(key); continue; }
+      if (!health.reader(userId) || !waiting().some((a) => a.id === id)) continue; // changed while the file was read
+      store.addFinished(found.session);
+      notifier.added(userId, found.session.name, sets, found.report.sets_without_reps);
+    }
+  };
 }

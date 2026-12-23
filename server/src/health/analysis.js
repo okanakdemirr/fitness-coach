@@ -21,6 +21,43 @@ export function usualRange(values, step) {
 export const compare = (value, range) => (value === null || !range ? 'unknown' : value < range.low ? 'lower_than_usual' : value > range.high ? 'higher_than_usual' : 'usual');
 
 // `recent` and `earlier` hold one entry per day, null when there is no value
+// How much a time of day moves from night to night, in minutes around its median. Times are minutes after
+// noon, so 23:30 and 00:30 are an hour apart. null with fewer than 7 nights.
+export function regularity(minutes) {
+  if (minutes.length < 7) return null;
+  const middle = median(minutes);
+  return { median: middle, usual_shift_min: Math.round(median(minutes.map((m) => Math.abs(m - middle)))) };
+}
+
+// Rank correlation, -1 to 1; null when one side never changes
+export function rankCorrelation(pairs) {
+  const ranks = (list) => list.map((v) => list.filter((x) => x < v).length + (list.filter((x) => x === v).length + 1) / 2);
+  const a = ranks(pairs.map((p) => p[0])), b = ranks(pairs.map((p) => p[1]));
+  const mean = (pairs.length + 1) / 2;
+  const sum = (f) => a.reduce((t, _, i) => t + f(a[i] - mean, b[i] - mean), 0);
+  const spread = Math.sqrt(sum((x) => x * x) * sum((_, y) => y * y));
+  return spread ? Math.round(sum((x, y) => x * y) / spread * 100) / 100 : null;
+}
+
+// How a workout went against the same exercises in the three to five earlier times this plan was done, in percent.
+// Weight and reps count together as an estimated one-repetition maximum. `sessions` are oldest first.
+export function performance(sessions) {
+  const past = new Map();
+  return sessions.map((s) => {
+    const changes = [];
+    for (const e of s.exercises) {
+      if (e.type === 'timed') continue;
+      const best = Math.max(0, ...e.logged.filter((x) => x.reps).map((x) => (x.weight_kg > 0 ? x.weight_kg * (1 + x.reps / 30) : x.reps)));
+      if (!best) continue;
+      const key = `${s.name}|${e.name}`.toLowerCase();
+      const before = past.get(key) ?? [];
+      if (before.length >= 3) changes.push((best / median(before) - 1) * 100);
+      past.set(key, [...before, best].slice(-5));
+    }
+    return { date: s.date, name: s.name, percent: changes.length ? round(median(changes)) : null };
+  });
+}
+
 export function trend(recent, earlier, step) {
   const have = (list) => list.filter((v) => v !== null);
   const a = have(recent), b = have(earlier);

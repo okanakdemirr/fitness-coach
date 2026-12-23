@@ -126,6 +126,30 @@ test('timed and bodyweight exercises; a second device sees the same session and 
   assert.ok(v.rest_remaining > 40 && v.rest_remaining <= 45);
 });
 
+test('a set timer starts, pauses and resumes for every assistant; history tells the local time', async () => {
+  createUser(db, 'can', 'can-password');
+  const { call } = await connect('can');
+  const other = await connect('can');
+  await call('save_workout', { name: 'Walk', exercises: [{ name: 'Walk', type: 'timed', duration_seconds: 600 }, { name: 'Row', reps_min: 8, reps_max: 8 }] });
+  assert.equal((await call('set_timer', { exercise: 'Walk', action: 'start' })).isError, true); // no workout yet
+  await call('start_workout', { workout_name: 'Walk' });
+  assert.equal((await call('set_timer', { exercise: 'Row', action: 'start' })).isError, true);
+  await call('set_timer', { exercise: 'walk', action: 'start' });
+  const seen = async () => (await other.call('show_workout')).structuredContent.timers;
+  const [running] = await seen();
+  assert.ok(running.running && running.left > 595 && running.left <= 600);
+  await other.call('set_timer', { exercise: 'Walk', action: 'pause' });
+  const [paused] = await seen();
+  assert.ok(!paused.running && paused.left > 595);
+  await call('set_timer', { exercise: 'Walk', action: 'start' });
+  const v = (await call('log_set', { exercise: 'Walk', set_number: 1, duration_seconds: 300 })).structuredContent;
+  assert.deepEqual(v.timers, []);
+  assert.equal((await call('set_timer', { exercise: 'Walk', action: 'start' })).isError, true);
+  await call('finish_workout');
+  const [s] = (await call('get_history')).structuredContent.sessions;
+  assert.equal(s.start_time, new Date(s.started_at).toLocaleTimeString('en-GB', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit' }));
+});
+
 test('a card URI cached by an assistant before an update still loads', async () => {
   const { client } = await connect('ana');
   const uri = 'ui://fitcoach/workout-00000000.html';

@@ -30,6 +30,15 @@ export function estimate1RM(weight, reps) {
   return weight * (1 + reps / 30);
 }
 
+// When the latest workouts began, as times of day: the middle one, the earliest and the latest.
+// A day runs from 4:00, so a session just after midnight counts as late, not early.
+export function usualStart(workouts, count = 10) {
+  const list = workouts.filter(w => w.startTime).slice(0, count).map(w => w.startTime);
+  const ofDay = (iso) => { const d = new Date(iso); return (d.getHours() * 60 + d.getMinutes() + 1200) % 1440; };
+  list.sort((a, b) => ofDay(a) - ofDay(b));
+  return list.length ? { usual: list[Math.floor((list.length - 1) / 2)], earliest: list[0], latest: list.at(-1), count: list.length } : null;
+}
+
 export function workoutsSince(workouts, dateStr) {
   return workouts.filter(w => w.date >= dateStr);
 }

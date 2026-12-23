@@ -23,6 +23,8 @@ const exercise = z.object({
   uses_weight: z.boolean().optional(), rest_seconds: count(3600).optional(), note: text(2000).optional()
 });
 const logged = z.object({ set: count(200), weight_kg: z.number().min(0).max(10000).optional(), reps: count(9999).optional(), duration_seconds: count(86400).optional() });
+// A running timer has the moment it ends (ms), a paused one the seconds left
+const timer = z.object({ set: count(200), ends_at: z.number().int().min(1).optional(), left: count(86400).optional() });
 const gone = z.object({ id, deleted: z.literal(true) });
 const workout = z.union([gone, z.object({
   id, name: text(120).min(1), weekdays: z.array(text(9)).max(7).default([]), notes: text(5000).optional(), exercises: z.array(exercise).max(100)
@@ -30,7 +32,7 @@ const workout = z.union([gone, z.object({
 const session = z.union([gone, z.object({
   id, name: text(200), date: z.string().regex(/^\d{4}-\d\d-\d\d$/), started_at: text(40), ended_at: text(40).nullish(),
   notes: text(5000).optional(), workout_id: id.nullish(), rest_ends_at: z.number().min(0).optional(),
-  exercises: z.array(exercise.extend({ logged: z.array(logged).max(200).default([]) })).max(100)
+  exercises: z.array(exercise.extend({ logged: z.array(logged).max(200).default([]), timers: z.array(timer).max(200).optional() })).max(100)
 })]);
 // "kind:key" records; the kind decides what the data must look like
 export const reminder = z.object({

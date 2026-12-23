@@ -1,11 +1,11 @@
 import { store } from '../store.js';
 import {
   escapeHtml, toDateStr, addDays, startOfWeek, todayStr, parseDateStr, formatVolume, formatNumber,
-  formatDate, capitalize
+  formatDate, formatClock, plural, capitalize
 } from '../utils.js';
 import {
   calcWeekStreak, thisWeekWorkouts, workoutsSince, countCompletedSets, totalVolume,
-  getPersonalRecords, setsByCategory, weeklySeries
+  getPersonalRecords, setsByCategory, weeklySeries, usualStart
 } from '../analytics.js';
 import { barChart } from '../charts.js';
 import { showExerciseProgress } from '../exerciseProgress.js';
@@ -68,6 +68,8 @@ export function statsPage(container) {
   const byCat = Object.entries(setsByCategory(workouts, since30)).sort((a, b) => b[1] - a[1]);
   const maxCat = Math.max(1, ...byCat.map(([, n]) => n));
 
+  const start = usualStart(workouts);
+
   // Records
   const records = Object.values(getPersonalRecords(workouts))
     .sort((a, b) => b.date.localeCompare(a.date) || b.weight - a.weight);
@@ -111,6 +113,16 @@ export function statsPage(container) {
       <div class="card-big-number">${formatVolume(series.at(-1).volume)} <small>${escapeHtml(unit)} this week</small></div>
       ${barChart(volumeBars, { height: 110, format: formatVolume, showValues: false })}
     </section>
+
+    ${start ? `
+      <section class="card mb-16">
+        <div class="card-head">
+          <span class="card-title">Start time</span>
+          <span class="section-meta">${start.count === 1 ? 'last workout' : `last ${plural(start.count, 'workout')}`}</span>
+        </div>
+        <div class="card-big-number">${formatClock(start.usual)} <small>${start.count === 1 ? '' : `usually, from ${formatClock(start.earliest)} to ${formatClock(start.latest)}`}</small></div>
+      </section>
+    ` : ''}
 
     ${byCat.length ? `
       <section class="card mb-16">

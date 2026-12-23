@@ -164,9 +164,22 @@ export function trainingStore(db, userId, onSessionChange = () => {}) {
     },
     finishSession(session) {
       db.prepare('UPDATE sessions SET data = ?, ended_at = ?, rev = ? WHERE id = ? AND user_id = ?')
-        .run(sessionData({ ...session, rest_ends_at: 0 }), new Date().toISOString(), nextRev(), session.id, userId);
+        .run(sessionData({ ...session, rest_ends_at: 0, exercises: session.exercises.map(({ timers, ...e }) => e) }), new Date().toISOString(), nextRev(), session.id, userId);
       onSessionChange(userId);
     },
+    // Records a set, or corrects it, and starts its rest from `at`. The caller saves the session.
+    logSet(session, ex, entry, at = Date.now()) {
+      const isNew = !ex.logged.some((s) => s.set === entry.set);
+      ex.logged = [...ex.logged.filter((s) => s.set !== entry.set), entry].sort((a, b) => a.set - b.set);
+      store.setTimer(ex, entry.set, null);
+      // Kept on the server so every open card shows the same rest countdown
+      if (isNew) session.rest_ends_at = at + (ex.rest_seconds ?? 0) * 1000;
+    },
+    setTimer(ex, set, timer) {
+      const timers = [...(ex.timers ?? []).filter((t) => t.set !== set), ...(timer ? [{ set, ...timer }] : [])];
+      if (timers.length) ex.timers = timers; else delete ex.timers;
+    },
+    localTime: (iso) => localTime(timezone, new Date(iso)).time,
     history: (limit) => db.prepare('SELECT * FROM sessions WHERE user_id = ? AND ended_at IS NOT NULL AND NOT deleted ORDER BY started_at DESC LIMIT ?')
       .all(userId, limit).map(parseSession),
     // Sets from the most recent finished session containing each exercise

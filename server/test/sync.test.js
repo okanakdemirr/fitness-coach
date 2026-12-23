@@ -183,6 +183,42 @@ test('the end of a rest is pushed once, and a skipped rest is not', async () => 
   assert.equal(pushed.length, 1);
 });
 
+test('a set timer runs on every device, and logs its set by itself when it ends', async () => {
+  pushed.length = 0;
+  await settle('phone2');
+  const timers = () => chat.activeSession().exercises[0].timers;
+  const inChat = (change) => { const s = chat.activeSession(); change(s, s.exercises[0]); chat.updateSession(s); };
+  const inApp = (change) => { const w = store.getActiveWorkout(); change(w.exercises[0].sets[0]); store.setActiveWorkout(w); };
+
+  const endsAt = Date.now() + 200000;
+  inChat((_s, ex) => chat.setTimer(ex, 1, { ends_at: endsAt }));
+  await settle('phone2');
+  assert.equal(setOf(0, 0).timerEndsAt, endsAt);
+
+  // Paused in the app while the chat logs another set
+  inApp((set) => { delete set.timerEndsAt; set.timerLeft = 120; });
+  inChat((s) => chat.logSet(s, s.exercises[1], { set: 2, weight_kg: 45, reps: 8 }));
+  await settle('phone2');
+  assert.deepEqual(timers(), [{ set: 1, left: 120 }]);
+  assert.equal(chat.activeSession().exercises[1].logged.length, 2);
+  assert.equal(setOf(1, 1).completed, true);
+
+  inApp((set) => { delete set.timerLeft; set.timerEndsAt = Date.now() + 500; });
+  await settle('phone2');
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal(timers(), undefined);
+  assert.deepEqual(chat.activeSession().exercises[0].logged, [{ set: 1, duration_seconds: 300 }]);
+  assert.deepEqual(pushed.map((p) => p.title), ['✅ Isınma tamam']);
+  await settle('phone2');
+  assert.deepEqual([setOf(0, 0).completed, setOf(0, 0).duration, setOf(0, 0).timerEndsAt], [true, 300, undefined]);
+
+  // One that ran out long ago, such as while the phone was offline, is logged without a late alert
+  inChat((_s, ex) => { ex.logged = []; chat.setTimer(ex, 1, { ends_at: Date.now() - 120000 }); });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(chat.activeSession().exercises[0].logged.length, 1);
+  assert.equal(pushed.length, 1);
+});
+
 test('only the app may call the API from a browser, and only signed in', async () => {
   const base = `http://127.0.0.1:${http.address().port}`;
   const pre = (origin) => realFetch(`${base}/api/sync`, { method: 'OPTIONS', headers: { origin } });

@@ -2,6 +2,8 @@
 // https://developer.garmin.com/gc-developer-program/personal/swagger-docs/
 import { setTimeout as sleep } from 'node:timers/promises';
 import { PARTS, mapActivity, mapDays, mapSeries, utc } from './map.js';
+import { exerciseOf, plannedSets } from './exercises.js';
+import { readSets } from './fit.js';
 
 const BASE = 'https://personal.connectapi.garmin.com';
 const TOKEN_PATH = '/personalapitoken-service/personal-api/personal-api-key/token';
@@ -50,19 +52,22 @@ export function createGarmin({ baseUrl = BASE, retryDelays = [2000, 8000] } = {}
       token = await exchange;
       return token.value;
     }
-    async function json(path, query) {
-      const url = query ? `${path}?${new URLSearchParams(query)}` : path;
+    // null when there is nothing at that address
+    async function get(url, accept) {
       for (let again = false; ; again = true) {
         const used = await accessToken();
-        const res = await send(url, { headers: { authorization: `Bearer ${used}`, accept: 'application/json' } });
-        if (res.status === 200) {
-          try { const text = await res.text(); return text ? JSON.parse(text) : null; } catch { throw new SourceError('unavailable', 'unreadable answer'); }
-        }
+        const res = await send(url, { headers: { authorization: `Bearer ${used}`, accept } });
+        if (res.status === 200) return res;
         await res.body?.cancel();
         if (res.status === 204 || res.status === 404) return null;
         if (res.status !== 401 || again) throw new SourceError(res.status === 401 ? 'rejected' : 'unavailable', `HTTP ${res.status}`);
         if (token?.value === used) token = null;
       }
+    }
+    async function json(path, query) {
+      const res = await get(query ? `${path}?${new URLSearchParams(query)}` : path, 'application/json');
+      if (!res) return null;
+      try { const text = await res.text(); return text ? JSON.parse(text) : null; } catch { throw new SourceError('unavailable', 'unreadable answer'); }
     }
     const list = (v) => (Array.isArray(v) ? v : []);
 
@@ -99,6 +104,22 @@ export function createGarmin({ baseUrl = BASE, retryDelays = [2000, 8000] } = {}
           if (page.length < PAGE) break;
         }
         return found;
+      },
+      // The single sets of a strength activity on this day, and the plan it followed
+      async workout(id, date) {
+        const [plans, activity, file] = await Promise.all([
+          json(`/activity-service/activity/${id}/workouts`), json('/activitylist-service/activities/search/activities', { startDate: date, endDate: date, start: 0, limit: PAGE }),
+          get(`/download-service/files/activity/${id}`, '*/*')
+        ]);
+        const plan = list(plans)[0];
+        const steps = list(plan?.steps);
+        const summary = list(list(activity).find((a) => String(a.activityId) === id)?.summarizedExerciseSets);
+        let sets;
+        try { sets = file ? readSets(await file.arrayBuffer()) : []; } catch { throw new SourceError('unavailable', 'unreadable activity file'); }
+        return {
+          plan: plan ? { name: plan.workoutName ?? null, exercises: plannedSets(steps) } : null,
+          sets: sets.map(({ category, step, ...s }) => ({ ...s, exercise: exerciseOf({ category, step }, steps, summary) }))
+        };
       },
       async heartRate(date) {
         const d = await json('/wellness-service/wellness/dailyHeartRate', { date });

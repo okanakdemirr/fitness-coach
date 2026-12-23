@@ -16,7 +16,7 @@ With the server:
 - **Sync** between devices
 - **Notifications** when a rest ends, and for reminders such as meals
 - **ChatGPT and Claude** can start workouts, log sets, edit and schedule plans, and read your history over MCP
-- **Garmin watch (optional):** ask them about your sleep, heart rate, HRV and recovery
+- **Garmin watch (optional):** ask them about your sleep, heart rate, HRV and recovery, and add strength workouts you only recorded on the watch
 
 ## Development
 

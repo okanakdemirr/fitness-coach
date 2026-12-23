@@ -256,7 +256,7 @@ export function createHealth(db, { dir, source, now = () => new Date(), pollMs =
         const r = db.prepare('SELECT * FROM health_activities WHERE user_id = ? AND id = ?').get(userId, id);
         return r && readActivity(userId, r);
       },
-      heartRate: live('heartRate'), bodyBattery: live('bodyBattery'), zones: live('zones'),
+      heartRate: live('heartRate'), bodyBattery: live('bodyBattery'), zones: live('zones'), workout: live('workout'),
       log: (tool, result) => log(userId, `read ${tool}`, result)
     };
   }

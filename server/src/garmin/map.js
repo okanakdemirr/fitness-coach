@@ -86,7 +86,7 @@ export function mapActivity(a) {
       distance_m: round(measured(a.distance)), kcal: measured(a.calories) && Math.round(a.calories),
       avg_bpm: measured(a.averageHR), max_bpm: measured(a.maxHR), zone_seconds: zones.some((z) => z !== null) ? zones.map((z) => (z === null ? null : Math.round(z))) : null,
       training_load: round(measured(a.activityTrainingLoad)), aerobic_effect: round(measured(a.aerobicTrainingEffect)), anaerobic_effect: round(amount(a.anaerobicTrainingEffect)),
-      body_battery_change: Number.isFinite(a.differenceBodyBattery) ? a.differenceBodyBattery : null, vo2max: measured(a.vO2MaxValue)
+      body_battery_change: Number.isFinite(a.differenceBodyBattery) ? a.differenceBodyBattery : null, vo2max: measured(a.vO2MaxValue), has_sets: a.activityType?.typeKey === 'strength_training' || null
     })
   };
 }

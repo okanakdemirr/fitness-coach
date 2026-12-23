@@ -6,6 +6,7 @@ import {
 } from '../utils.js';
 import { countCompletedSets, workoutVolume, workoutTitle } from '../analytics.js';
 import { startWorkoutFrom } from './workout.js';
+import { renderDuring, renderWatchWorkouts } from '../watchWorkouts.js';
 
 export function progressTabs(active) {
   return `
@@ -47,7 +48,9 @@ function render(container) {
         <p>Your completed workouts and training calendar will appear here.</p>
         <a href="#/workout" class="btn btn-primary mt-16">Start a workout</a>
       </div>
+      <div id="watch-workouts"></div>
     `;
+    renderWatchWorkouts(container.querySelector('#watch-workouts'), () => render(container));
     return;
   }
 
@@ -71,6 +74,7 @@ function render(container) {
     ${progressTabs('history')}
 
     ${renderCalendarHeatmap(counts)}
+    <div id="watch-workouts"></div>
 
     ${months.map(m => {
       const [y, mo] = m.key.split('-').map(Number);
@@ -101,7 +105,8 @@ function render(container) {
     }).join('')}
   `;
 
-  container.querySelectorAll('.workout-summary-card').forEach(card => {
+  renderWatchWorkouts(container.querySelector('#watch-workouts'), () => render(container));
+  container.querySelectorAll('[data-workout-id]').forEach(card => {
     card.addEventListener('click', () => {
       const workout = workouts.find(w => w.id === card.dataset.workoutId);
       if (workout) showWorkoutDetail(workout, container);
@@ -134,6 +139,7 @@ function showWorkoutDetail(workout, container) {
         <div><span class="summary-value">${countCompletedSets(workout)}</span><span class="summary-label">Sets</span></div>
         <div><span class="summary-value">${formatVolume(workoutVolume(workout))}</span><span class="summary-label">Volume (${escapeHtml(unit)})</span></div>
       </div>
+      <div id="watch-during"></div>
       ${workout.notes ? `<div class="note-box mb-16">${escapeHtml(workout.notes)}</div>` : ''}
       ${exercises.map(ex => `
         <div class="detail-exercise">
@@ -160,6 +166,9 @@ function showWorkoutDetail(workout, container) {
         </div>
       </div>
     `;
+
+    // The sheet is not on the page yet during the first drawing
+    requestAnimationFrame(() => renderDuring(el.querySelector('#watch-during'), workout.id));
 
     el.querySelector('#repeat-workout').addEventListener('click', async () => {
       if (store.getActiveWorkout()) {

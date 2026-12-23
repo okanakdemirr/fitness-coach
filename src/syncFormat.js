@@ -93,10 +93,18 @@ export function toServerSession(w, unit, restEndsAt = 0) {
           set: i + 1,
           ...((plan.uses_weight || s.weight > 0) && { weight_kg: toKg(s.weight || 0, unit) }),
           ...(plan.type === 'timed' ? { duration_seconds: s.duration || 0 } : { reps: s.reps || 0 })
-        }] : [])
+        }] : []),
+        ...timersOf(w.endTime ? [] : e.sets)
       };
     })
   };
+}
+
+// Running (`ends_at`) or paused (`left`, seconds) timers of timed sets; absent when there are none
+function timersOf(sets) {
+  const timers = sets.flatMap((s, i) => s.completed || !(s.timerEndsAt || s.timerLeft != null) ? []
+    : [{ set: i + 1, ...(s.timerEndsAt ? { ends_at: s.timerEndsAt } : { left: s.timerLeft }) }]);
+  return timers.length ? { timers } : {};
 }
 
 const exerciseKeys = (list) => {
@@ -144,9 +152,17 @@ export function fromServerSession(s, unit, { local = null, custom = [] } = {}) {
       } else {
         const drafts = local?.exercises?.[localKeys.indexOf(keys[i])]?.sets || [];
         const count = Math.max(e.sets || 1, ...logged.map(l => l.n));
-        sets = Array.from({ length: count }, (_, n) =>
-          logged.find(l => l.n === n + 1)?.set ||
-          (drafts[n] ? { ...drafts[n], completed: false } : emptySet(plan)));
+        sets = Array.from({ length: count }, (_, n) => {
+          const done = logged.find(l => l.n === n + 1)?.set;
+          if (done) return done;
+          const { timerEndsAt: _e, timerLeft: _l, ...draft } = drafts[n] || emptySet(plan);
+          const timer = e.timers?.find(x => x.set === n + 1);
+          return {
+            ...draft,
+            completed: false,
+            ...(timer && (timer.ends_at ? { timerEndsAt: timer.ends_at } : { timerLeft: timer.left || 0 }))
+          };
+        });
       }
       return [{ name: e.name, category: e.category || guessCategory(e.name, custom), plan, sets }];
     })
@@ -219,10 +235,14 @@ export function mergeSession(base, local, remote) {
     const setOf = (e, n) => e?.logged.find(x => x.set === n);
     const numbers = [...new Set([...le.logged, ...re.logged].map(x => x.set))].sort((x, y) => x - y);
     const logged = numbers.map(n => pick3(setOf(be, n), setOf(le, n), setOf(re, n))).filter(Boolean);
-    const { logged: _l, ...localRest } = le;
-    const { logged: _r, ...remoteRest } = re;
-    const { logged: _b, ...baseRest } = be || { logged: [] };
-    return { ...pick3(baseRest, localRest, remoteRest), logged };
+    const timerOf = (e, n) => e?.timers?.find(x => x.set === n);
+    const timers = [...new Set([...(le.timers || []), ...(re.timers || [])].map(x => x.set))]
+      .filter(n => !logged.some(x => x.set === n)).sort((x, y) => x - y)
+      .map(n => pick3(timerOf(be, n), timerOf(le, n), timerOf(re, n))).filter(Boolean);
+    const { logged: _l, timers: _lt, ...localRest } = le;
+    const { logged: _r, timers: _rt, ...remoteRest } = re;
+    const { logged: _b, timers: _bt, ...baseRest } = be || {};
+    return { ...pick3(baseRest, localRest, remoteRest), logged, ...(timers.length && { timers }) };
   });
 
   const merged = { ...remote, exercises };

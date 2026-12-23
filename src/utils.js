@@ -104,6 +104,17 @@ export function formatDuration(startTime, endTime) {
   return formatDurationMs(new Date(endTime) - new Date(startTime));
 }
 
+// Time of day on this device: "13:36"
+export function formatClock(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+// "13:36 – 14:25"
+export function formatTimeRange(startTime, endTime) {
+  return startTime && endTime ? `${formatClock(startTime)} – ${formatClock(endTime)}` : '';
+}
+
 // Trims floating point noise: 72.50000001 -> "72.5"
 export function formatNumber(n, maxDecimals = 1) {
   if (!Number.isFinite(n)) return '0';

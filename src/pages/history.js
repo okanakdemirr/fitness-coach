@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import {
-  formatDate, formatDateFull, formatDuration, showModal, showToast, escapeHtml, parseDecimal,
+  formatDate, formatDateFull, formatDuration, formatTimeRange, showModal, showToast, escapeHtml, parseDecimal,
   confirmDialog, todayStr, toDateStr, addDays, startOfWeek, formatSet, formatVolume,
   capitalize, categoryColor, plural
 } from '../utils.js';
@@ -88,6 +88,7 @@ function render(container) {
               <span class="workout-summary-date">${escapeHtml(formatDate(w.date))}</span>
             </div>
             <div class="workout-summary-meta">
+              ${w.startTime ? `<span>${formatTimeRange(w.startTime, w.endTime)}</span>` : ''}
               <span>${formatDuration(w.startTime, w.endTime)}</span>
               <span>${countCompletedSets(w)} sets</span>
               <span>${formatVolume(workoutVolume(w))} ${escapeHtml(unit)}</span>
@@ -124,7 +125,7 @@ function showWorkoutDetail(workout, container) {
       <div class="modal-header">
         <div>
           <h3 class="modal-title">${escapeHtml(workoutTitle(workout))}</h3>
-          <p class="modal-subtitle">${escapeHtml(formatDateFull(workout.date))}</p>
+          <p class="modal-subtitle">${escapeHtml(formatDateFull(workout.date))}${workout.startTime ? `, ${formatTimeRange(workout.startTime, workout.endTime)}` : ''}</p>
         </div>
         <button class="modal-close" data-close aria-label="Close">&times;</button>
       </div>

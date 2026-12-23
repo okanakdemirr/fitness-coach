@@ -69,7 +69,10 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl) {
     return {
       status: session ? 'active' : 'planned', ...today, name: current.name, notes: planNotes, started_at: session?.started_at,
       rest_remaining: Math.max(0, Math.round(((session?.rest_ends_at ?? 0) - Date.now()) / 1000)),
-      exercises: current.exercises.map((e) => ({ ...normalize(e), logged: e.logged ?? [], last: last[e.name.toLowerCase()] ?? [] }))
+      timers: current.exercises.flatMap((e) => (e.timers ?? []).map((x) => ({
+        exercise: e.name, set: x.set, running: Boolean(x.ends_at), left: x.ends_at ? Math.max(0, (x.ends_at - Date.now()) / 1000) : x.left ?? 0
+      }))),
+      exercises: current.exercises.map(({ timers, ...e }) => ({ ...normalize(e), logged: e.logged ?? [], last: last[e.name.toLowerCase()] ?? [] }))
     };
   };
   // Plans repeat weekly on their weekdays; next_date is today unless the plan was already done today
@@ -145,13 +148,30 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl) {
     const { type, uses_weight } = normalize(ex);
     if (type === 'timed' ? !duration_seconds : !reps) return fail(`"${ex.name}" needs ${type === 'timed' ? 'duration_seconds' : 'reps'}.`);
     const entry = { set: set_number, ...(uses_weight && { weight_kg }), ...(type === 'timed' ? { duration_seconds } : { reps }) };
-    const isNew = !ex.logged.some((s) => s.set === set_number);
-    ex.logged = [...ex.logged.filter((s) => s.set !== set_number), entry].sort((a, b) => a.set - b.set);
-    // Kept on the server so every open card shows the same rest countdown
-    if (isNew) session.rest_ends_at = Date.now() + ex.rest_seconds * 1000;
+    store.logSet(session, ex, entry);
     store.updateSession(session);
     const amount = type === 'timed' ? `${duration_seconds} s` : `${uses_weight ? `${weight_kg} kg × ` : ''}${reps} reps`;
     return ok(`${ex.name}, set ${set_number}: ${amount}.${ex.rest_seconds ? ` Rest ${ex.rest_seconds} s.` : ''}`, view());
+  });
+
+  server.registerTool('set_timer', {
+    title: 'Start or pause a set timer',
+    description: 'Start, resume or pause the countdown of a timed set (walking, warm-up, plank) in the active workout. All devices show the same countdown; when it ends the set is logged by itself and the phone gets a notification.',
+    inputSchema: { exercise: name, set_number: z.number().int().min(1).max(30).default(1), action: z.enum(['start', 'pause']) },
+    annotations: annotations(false)
+  }, async ({ exercise: exName, set_number, action }) => {
+    const session = store.activeSession();
+    if (!session) return fail('No workout is in progress. Start one first.');
+    const ex = session.exercises.find((e) => e.name.toLowerCase() === exName.toLowerCase());
+    if (!ex) return fail(`"${exName}" is not in this workout. Exercises: ${session.exercises.map((e) => e.name).join(', ')}.`);
+    if (ex.type !== 'timed' || !ex.duration_seconds) return fail(`"${ex.name}" is not a timed exercise.`);
+    if (ex.logged.some((s) => s.set === set_number)) return fail(`${ex.name}, set ${set_number} is already logged.`);
+    const now = Date.now();
+    const cur = ex.timers?.find((x) => x.set === set_number);
+    if (action === 'start' && !cur?.ends_at) store.setTimer(ex, set_number, { ends_at: now + (cur?.left ?? ex.duration_seconds) * 1000 });
+    if (action === 'pause' && cur?.ends_at) store.setTimer(ex, set_number, { left: Math.max(0, Math.ceil((cur.ends_at - now) / 1000)) });
+    store.updateSession(session);
+    return ok(`${ex.name}, set ${set_number}: timer ${action === 'start' ? 'running' : 'paused'}.`, view());
   });
 
   server.registerTool('finish_workout', {
@@ -214,10 +234,10 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl) {
   }, async ({ workout_name }) => store.deleteWorkout(workout_name) ? ok(`Deleted "${workout_name}".`) : unknown(workout_name));
 
   server.registerTool('get_history', {
-    title: 'Get training history', description: 'Finished workouts, newest first, with every logged set.',
+    title: 'Get training history', description: 'Finished workouts, newest first, with every logged set. start_time and end_time are in the user\'s own time zone; use them to see at what time of day they train.',
     inputSchema: { limit: z.number().int().min(1).max(100).default(10) }, annotations: annotations(true)
   }, async ({ limit }) => {
-    const sessions = store.history(limit);
+    const sessions = store.history(limit).map((s) => ({ ...s, start_time: store.localTime(s.started_at), end_time: store.localTime(s.ended_at) }));
     return ok(JSON.stringify(sessions), { sessions });
   });
 

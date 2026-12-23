@@ -1,7 +1,7 @@
 // Web Push: tells the user's devices when a rest is over, also while the phone is locked.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import * as webpush from 'web-push';
-import { localTime } from './db.js';
+import { localTime, trainingStore } from './db.js';
 
 export function loadVapid(file) {
   if (!existsSync(file)) writeFileSync(file, JSON.stringify(webpush.generateVAPIDKeys()), { mode: 0o600 });
@@ -20,21 +20,27 @@ const TEXT = {
   tr: {
     test: '🔔 Bildirimler açık', testBody: 'Set arası bitince böyle haber vereceğim.',
     next: (name) => `👉 Sırada: ${name}`, set: (name, n, of) => `💪 ${name}, set ${n}/${of}`, last: (name) => `🔥 Son set: ${name}`,
+    timed: (name) => `✅ ${name} tamam`, rest: (s) => `${s} sn dinlen.`, then: (name) => `Sırada: ${name}.`,
     before: 'Geçen sefer', cheers: ['Hadi başla!', 'Yaparsın!', 'Güçlü kal!'],
     done: '🏁 Tüm setler tamam!', doneBody: 'Harika iş. Kaydetmek için antrenmanı bitir.'
   },
   en: {
     test: '🔔 Notifications are on', testBody: 'You will hear from me like this when a rest ends.',
     next: (name) => `👉 Next up: ${name}`, set: (name, n, of) => `💪 ${name}, set ${n} of ${of}`, last: (name) => `🔥 Last set: ${name}`,
+    timed: (name) => `✅ ${name} done`, rest: (s) => `Rest ${s} s.`, then: (name) => `Next up: ${name}.`,
     before: 'Last time', cheers: ["Let's go!", "You've got this!", 'Stay strong!'],
     done: '🏁 All sets done!', doneBody: 'Great work. Finish the workout to save it.'
   }
 };
 
-// Names the set to do now: of the exercise already under way, else of the first untouched one
-function restOver(session, t, lastSets) {
+// The exercise to do now: the one already under way, else the first untouched one
+function nextExercise(session) {
   const open = session.exercises.filter((e) => e.logged.length < (e.sets ?? 1));
-  const ex = open.find((e) => e.logged.length) ?? open[0];
+  return open.find((e) => e.logged.length) ?? open[0];
+}
+
+function restOver(session, t, lastSets) {
+  const ex = nextExercise(session);
   if (!ex) return { title: t.done, body: t.doneBody };
   const n = ex.logged.length + 1;
   const title = n === 1 ? t.next(ex.name) : n === ex.sets ? t.last(ex.name) : t.set(ex.name, n, ex.sets);
@@ -80,22 +86,59 @@ export function createNotifier(db, { vapid, contact, send }) {
     return [];
   };
 
-  // Called after every session write: replaces the pending alert with one for the current rest, if any
+  const alert = (userId, build) => notify(userId, (t) => ({ ...build(t), tag: 'rest', url: '#/workout' }))
+    .catch((e) => console.error('push failed:', e.message));
+
+  // Called after every session write: replaces what was pending with the end of the current rest
+  // and of the first set timer to run out, if any
   function schedule(userId) {
-    clearTimeout(timers.get(userId));
+    timers.get(userId)?.forEach(clearTimeout);
     timers.delete(userId);
-    const endsAt = active(userId)?.rest_ends_at;
-    const wait = endsAt - Date.now();
-    if (!(wait > 0) || wait > 60 * 60 * 1000) return;
-    timers.set(userId, setTimeout(() => {
-      timers.delete(userId);
-      const session = active(userId);
-      if (session?.rest_ends_at !== endsAt) return;
-      const open = session.exercises.filter((e) => e.logged.length < (e.sets ?? 1));
-      const last = lastSets(userId, (open.find((e) => e.logged.length) ?? open[0])?.name);
-      notify(userId, (t) => ({ ...restOver(session, t, last), tag: 'rest', url: '#/workout' }))
-        .catch((e) => console.error('push failed:', e.message));
-    }, wait).unref());
+    const session = active(userId);
+    if (!session) return;
+    const pending = [];
+    const restEndsAt = session.rest_ends_at;
+    const wait = restEndsAt - Date.now();
+    if (wait > 0 && wait <= 60 * 60 * 1000) pending.push(setTimeout(() => restEnded(userId, restEndsAt), wait).unref());
+    const ends = session.exercises.flatMap((e) => e.timers ?? []).map((x) => x.ends_at).filter(Boolean);
+    // Also one that ran out while the server was down or the phone offline
+    if (ends.length) {
+      const left = Math.min(...ends) - Date.now();
+      if (left <= 24 * 60 * 60 * 1000) pending.push(setTimeout(() => setTimersEnded(userId), Math.max(0, left)).unref());
+    }
+    if (pending.length) timers.set(userId, pending);
+  }
+
+  function restEnded(userId, endsAt) {
+    const session = active(userId);
+    if (session?.rest_ends_at !== endsAt) return;
+    const last = lastSets(userId, nextExercise(session)?.name);
+    alert(userId, (t) => restOver(session, t, last));
+  }
+
+  // Logs the sets whose time is up, so this works without the app or the chat being open
+  function setTimersEnded(userId) {
+    const store = trainingStore(db, userId, schedule);
+    const session = store.activeSession();
+    if (!session) return;
+    const now = Date.now();
+    const done = [];
+    for (const ex of session.exercises) {
+      for (const x of (ex.timers ?? []).filter((x) => x.ends_at && x.ends_at <= now + 5)) { // setTimeout can be a moment early
+        if (ex.logged.some((s) => s.set === x.set)) { store.setTimer(ex, x.set, null); continue; }
+        store.logSet(session, ex, { set: x.set, duration_seconds: ex.duration_seconds ?? 0 }, x.ends_at);
+        done.push({ ex, at: x.ends_at });
+      }
+    }
+    store.updateSession(session); // also schedules the next timer
+    const latest = done.at(-1);
+    if (!latest || now - latest.at > 60000) return;
+    const next = nextExercise(session);
+    const rest = latest.ex.rest_seconds;
+    alert(userId, (t) => ({
+      title: t.timed(latest.ex.name),
+      body: next ? `${rest ? `${t.rest(rest)} ` : ''}${t.then(next.name)}` : t.doneBody
+    }));
   }
 
   // Meal and other daily reminders. A slot is remembered in the database, so a restart never repeats one;
@@ -122,6 +165,6 @@ export function createNotifier(db, { vapid, contact, send }) {
     test: (userId) => notify(userId, (t) => ({ title: t.test, body: t.testBody, tag: 'test', url: '#/settings' })),
     // Timers live in memory, so pick up running rests after a restart
     resume: () => db.prepare('SELECT user_id FROM sessions WHERE ended_at IS NULL').all().forEach((r) => schedule(r.user_id)),
-    stop: () => { timers.forEach(clearTimeout); timers.clear(); }
+    stop: () => { timers.forEach((list) => list.forEach(clearTimeout)); timers.clear(); }
   };
 }

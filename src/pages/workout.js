@@ -604,7 +604,8 @@ function bindExerciseEvents(container, list, settings) {
   });
 }
 
-function toggleSet(container, settings, exIdx, setIdx) {
+// `late`: seconds since the set's timer ran out, when the app was not open at that moment
+function toggleSet(container, settings, exIdx, setIdx, late = 0) {
   const exercise = activeWorkout.exercises[exIdx];
   const set = exercise?.sets[setIdx];
   if (!set) return;
@@ -666,7 +667,7 @@ function toggleSet(container, settings, exIdx, setIdx) {
 
   if (set.completed) {
     vibrate(15);
-    const rest = planOf(exercise).rest_seconds ?? (settings.defaultRestTime || 90);
+    const rest = (planOf(exercise).rest_seconds ?? (settings.defaultRestTime || 90)) - late;
     if (settings.autoRestTimer !== false && rest > 0) {
       globalTimer.startRest(rest);
       showRestTimerPopup();
@@ -693,7 +694,7 @@ function startSetTimers(container, settings) {
     activeWorkout?.exercises.forEach((exercise, exIdx) => exercise.sets.forEach((set, setIdx) => {
       if (!set.timerEndsAt || set.completed) return;
       if (setTimeLeft(exercise, set) === 0) {
-        toggleSet(container, settings, exIdx, setIdx);
+        toggleSet(container, settings, exIdx, setIdx, Math.floor((Date.now() - set.timerEndsAt) / 1000));
         sounds.finish();
         return;
       }

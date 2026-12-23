@@ -9,7 +9,7 @@ let t = TEXT[(navigator.language || '').startsWith('tr') ? 'tr' : 'en'];
 const root = document.getElementById('root');
 const app = new App({ name: 'fitcoach-workout', version: '0.1.0' });
 let state = null, restEnds = 0, error = '', busy = false;
-const timers = new Map(); // running or paused exercise timers: key -> { left, ends }
+const timers = new Map(); // running or paused exercise timers, shared through the server: key -> { left, ends }
 const drafts = new Map(); // typed but unsaved values, kept across re-renders
 
 const el = (tag, props = {}, ...kids) => {
@@ -26,7 +26,17 @@ const timerLeft = (tm) => tm.ends ? secondsTo(tm.ends) : tm.left;
 function accept(next) {
   state = next;
   restEnds = next.rest_remaining ? Date.now() + next.rest_remaining * 1000 : 0;
+  const before = new Map(timers);
+  timers.clear();
+  for (const { exercise, set, running, left } of next.timers ?? []) {
+    const key = `${exercise}|${set}`;
+    const ends = running ? Date.now() + left * 1000 : 0;
+    const known = before.get(key)?.ends;
+    // Answers take a varying time to arrive; ignore that instead of making the clock jump
+    timers.set(key, { left, ends: ends && known && Math.abs(known - ends) < 1500 ? known : ends });
+  }
 }
+const running = () => [...timers].map(([key, tm]) => `${key}${tm.ends ? '+' : `-${tm.left}`}`).join();
 
 async function call(name, args) {
   if (busy) return false;
@@ -51,18 +61,18 @@ async function refresh() {
   try {
     const r = await app.callServerTool({ name: 'show_workout', arguments: state.name ? { workout_name: state.name } : {} });
     if (busy || r.isError || !r.structuredContent) return;
-    const same = ({ rest_remaining, ...x }) => JSON.stringify(x);
+    const same = ({ rest_remaining, timers: _, ...x }) => JSON.stringify(x);
     const changed = same(r.structuredContent) !== same(state);
-    const hadRest = restEnds > 0;
+    const hadRest = restEnds > 0, hadTimers = running();
     accept(r.structuredContent);
-    if (changed || hadRest !== restEnds > 0) render();
+    if (changed || hadRest !== restEnds > 0 || hadTimers !== running()) render();
   } catch { /* offline: keep what is on screen, the next refresh retries */ } finally { refreshing = false; }
 }
 
 async function logSet(ex, i, values) {
   const key = `${ex.name}|${i}`;
   if (await call('log_set', { exercise: ex.name, set_number: i, ...values })) {
-    drafts.delete(key); timers.delete(key); render();
+    drafts.delete(key); render();
   }
 }
 
@@ -76,12 +86,7 @@ function timedRow(ex, i) {
   const label = logged ? `${clock(logged.duration_seconds)} ✓` : '';
   const toggle = el('button', {
     className: 'ghost', disabled: busy || Boolean(logged),
-    onclick: () => {
-      const cur = timers.get(key) ?? { left: ex.duration_seconds, ends: 0 };
-      const left = timerLeft(cur);
-      timers.set(key, cur.ends ? { left, ends: 0 } : { left, ends: Date.now() + left * 1000 });
-      render();
-    }
+    onclick: () => call('set_timer', { exercise: ex.name, set_number: i, action: timers.get(key)?.ends ? 'pause' : 'start' })
   }, label || `${tm ? (tm.ends ? t.pause : t.resume) : t.play} · `);
   if (!logged) toggle.append(el('span', { className: 'clock' }, clock(tm ? timerLeft(tm) : ex.duration_seconds ?? 0)));
   toggle.dataset.timer = key;

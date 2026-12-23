@@ -2,8 +2,8 @@
 // https://developer.garmin.com/gc-developer-program/personal/swagger-docs/
 import { setTimeout as sleep } from 'node:timers/promises';
 import { PARTS, mapActivity, mapDays, mapSeries, utc } from './map.js';
-import { exerciseOf, plannedSets } from './exercises.js';
-import { readSets } from './fit.js';
+import { exerciseOf, plannedSets, WARM_UP } from './exercises.js';
+import { readActivity } from './fit.js';
 
 const BASE = 'https://personal.connectapi.garmin.com';
 const TOKEN_PATH = '/personalapitoken-service/personal-api/personal-api-key/token';
@@ -114,11 +114,18 @@ export function createGarmin({ baseUrl = BASE, retryDelays = [2000, 8000] } = {}
         const plan = list(plans)[0];
         const steps = list(plan?.steps);
         const summary = list(list(activity).find((a) => String(a.activityId) === id)?.summarizedExerciseSets);
-        let sets;
-        try { sets = file ? readSets(await file.arrayBuffer()) : []; } catch { throw new SourceError('unavailable', 'unreadable activity file'); }
+        let read = { sets: [], plan: null };
+        try { if (file) read = readActivity(await file.arrayBuffer()); } catch { throw new SourceError('unavailable', 'unreadable activity file'); }
+        // Garmin does not list a workout that came from the FitCoach app on the watch, but the file contains it
+        const sent = plan ? null : read.plan;
+        const named = (s) => s?.name && !s.warm_up ? { name: s.name, also: [], note: s.note } : null;
         return {
-          plan: plan ? { name: plan.workoutName ?? null, exercises: plannedSets(steps) } : null,
-          sets: sets.map(({ category, step, ...s }) => ({ ...s, exercise: exerciseOf({ category, step }, steps, summary) }))
+          plan: plan ? { name: plan.workoutName ?? null, exercises: plannedSets(steps) }
+            : sent && { name: sent.name, exercises: sent.steps.filter(named).map((s) => ({ exercise: named(s), sets: s.sets })) },
+          sets: read.sets.map(({ category, step, ...s }) => {
+            const planned = sent?.steps.find((p) => p.index === step);
+            return { ...s, exercise: planned?.warm_up ? WARM_UP : named(planned) ?? exerciseOf({ category, step }, steps, summary) };
+          })
         };
       },
       async heartRate(date) {

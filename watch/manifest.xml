@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<iq:manifest xmlns:iq="http://www.garmin.com/xml/connectiq" version="3">
+  <iq:application id="7c1f0b5e4a9d4d6f8e2b3a60c5d79f14" type="watch-app" name="@Strings.AppName" entry="FitCoachApp" launcherIcon="@Drawables.LauncherIcon" minApiLevel="5.0.0">
+    <iq:products><iq:product id="venu441mm"/></iq:products>
+    <iq:permissions>
+      <iq:uses-permission id="Communications"/>
+      <iq:uses-permission id="PersistedContent"/>
+    </iq:permissions>
+    <iq:languages><iq:language>eng</iq:language></iq:languages>
+  </iq:application>
+</iq:manifest>

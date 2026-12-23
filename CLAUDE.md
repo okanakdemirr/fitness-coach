@@ -82,11 +82,13 @@ server/
   src/auth.js               # OAuth for assistants, password sign-in for the app
   src/mcp.js                # MCP tools
   src/api.js, push.js       # JSON API for the app; rest-end and reminder notifications
-  src/garmin/               # Garmin Personal API: requests (client.js), field names (map.js), exercise names (exercises.js), activity files (fit.js)
+  src/garmin/               # Garmin Personal API: requests (client.js), field names (map.js), exercise names (exercises.js), activity files (fit.js), workout files for the watch (plan.js, workoutFile.js)
+  src/watch.js              # What the watch app uses: linking with a code, plans, workout files
   src/health/               # Optional health data: consent, encryption, sync, MCP tools; knows no provider
   widget/                   # Workout card shown inside ChatGPT/Claude
   src/backup.js             # Nightly database copy (fitcoach-backup.timer)
   test/                     # node --test
+watch/                      # Garmin watch app (Monkey C, Connect IQ)
 ```
 
 ## Architecture
@@ -105,6 +107,15 @@ Each page module in `src/pages/` exports a single function (e.g., `dashboardPage
 
 ### Health data
 Optional and per person. Without a connection there are no Garmin requests and the MCP tool list is unchanged; keep it that way. Only `src/garmin/` knows Garmin's fields, `src/health/` works with FitCoach's own names. The key is entered on the server's one-time page (`/connect-health`), never in the app. Daily summaries are sealed with one key file per user outside the database (`vault.js`); values within a day are read live and not stored. Everything is filtered by the categories the person allowed (`categories.js`). A missing value is `null` with a reason, never zero. The server notes when timed sets end (`sessions.set_times`, not synced) to find the heart rate during them. Comparisons live in `analysis.js` and answer "unknown" when there is too little data. `get_recovery_status` carries the coach notes and a `reading` that needs two independent signs (`agreement`). `workouts.js` copies a workout that exists only on the watch into the history, only when the user asks, never twice, and without heart rate; what the watch did not record stays empty. Never log values, keys or tokens, and never put health data in sessions or `localStorage`. Tests use a fake Garmin server.
+
+### Watch app
+`watch/` lists the plans, downloads the chosen one as a FIT workout and opens it in the watch's own strength activity, where sets are entered. The result comes back through Garmin's activity file (`readActivity` in `fit.js`) and the "Only on your watch" import. The watch finds an exercise's name by its two numbers in a title message, so `plan.js` never gives two exercises the same pair; `IDS` in `exercises.js` holds the numbers. A linked watch has its own token kind that can only read plans. Build with the Connect IQ SDK, signed with the key outside the repository (`~/.config/fitcoach/`); the same key is needed for every update:
+
+```bash
+monkeyc -f watch/monkey.jungle -d venu441mm -y ~/.config/fitcoach/watch-signing-key.der -o FitCoach.prg -r -l 2
+```
+
+Copy `FitCoach.prg` to `GARMIN/Apps` on the watch over USB (MTP). Debug builds use `http://localhost:5196`; the simulator needs "Use Device HTTPS Requirements" off, and it refuses strength workouts although real watches accept them.
 
 ### Updates
 The opening screen (inline in `index.html`) looks for a new service worker before the app is shown, reloads once if there is one, and opens anyway when offline or slow. After that the page never reloads by itself: `main.js` offers a found update with a toast, and not during a workout.

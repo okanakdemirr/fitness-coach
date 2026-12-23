@@ -153,7 +153,8 @@ export function createAuth(db, resourceUrl) {
     sendHtml(res, '<main><h1>FitCoach</h1><p role="status">Your new password is set. You can close this page. / Yeni şifren kaydedildi, bu sayfayı kapatabilirsin.</p></main>');
   });
 
-  // The FitCoach app signs in with a password and keeps one long-lived token per device
+  // The FitCoach app signs in with a password and keeps one long-lived token per device. The app on a watch
+  // gets its own kind, which only opens the plans (watch.js).
   const APP_TTL = 365 * 24 * 60 * 60;
   router.post('/api/login',
     express.json({ limit: '10kb' }),
@@ -167,9 +168,9 @@ export function createAuth(db, resourceUrl) {
       const token = put('app', APP_TTL, { client_id: 'fitcoach-app', user_id: user.id, grant_id: randomUUID() });
       res.set('Cache-Control', 'no-store').json({ token, user: { id: user.id, username: user.username } });
     });
-  const requireApp = (req, res, next) => {
+  const requireToken = (kind) => (req, res, next) => {
     const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
-    const row = token && find('app', token);
+    const row = token && find(kind, token);
     if (!row) return res.status(401).json({ error: 'signed_out' });
     // Devices that stay in use never have to sign in again
     if (row.expires_at < now() + APP_TTL - 24 * 60 * 60) {
@@ -179,8 +180,10 @@ export function createAuth(db, resourceUrl) {
     next();
   };
 
+  const issueWatch = (userId) => put('watch', APP_TTL, { client_id: 'fitcoach-watch', user_id: userId, grant_id: randomUUID() });
+
   const cleanup = () => db.prepare('DELETE FROM oauth_tokens WHERE expires_at < ?').run(now());
-  return { provider, router, limit, requireApp, cleanup };
+  return { provider, router, limit, requireApp: requireToken('app'), requireWatch: requireToken('watch'), issueWatch, cleanup };
 }
 
 export const escape = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

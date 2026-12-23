@@ -1,7 +1,7 @@
-// Settings section for the optional watch connection. The key and all health data stay on the server;
+// Settings section for the optional watch connection and for linking the FitCoach app on the watch. The key and all health data stay on the server;
 // this only shows the state and opens the server's one-time page.
 import { api, isSignedIn } from './sync.js';
-import { confirmDialog, escapeHtml, formatClock, formatShortDate, plural, showModal, showToast, toDateStr } from './utils.js';
+import { confirmDialog, escapeHtml, formatClock, formatShortDate, plural, promptDialog, showModal, showToast, toDateStr } from './utils.js';
 
 const CHEVRON = '<svg class="chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 6l6 6-6 6"/></svg>';
 const WARN_DAYS = 14;
@@ -33,8 +33,10 @@ function line(state) {
 // Fills `section`, which stays hidden when signed out, offline or when the server has no such feature
 export async function renderHealthConnection(section) {
   if (!isSignedIn()) return;
-  let state;
-  try { state = await api('/health', null, { method: 'GET' }); } catch { return; }
+  let state, app;
+  try {
+    [state, app] = await Promise.all([api('/health', null, { method: 'GET' }), api('/watch', null, { method: 'GET' }).catch(() => null)]);
+  } catch { return; }
   if (!section.isConnected) return;
   const attention = state.connected && (state.error || line(state).includes('key'));
   section.innerHTML = `
@@ -47,9 +49,43 @@ export async function renderHealthConnection(section) {
         </div>
         ${CHEVRON}
       </button>
+      ${app && (state.connected || app.linked) ? `
+        <button class="settings-item clickable" id="watch-app">
+          <div class="settings-item-text">
+            <div class="settings-item-label">Watch app</div>
+            <div class="settings-item-desc">${app.linked ? 'Linked. It can only read your plans' : 'Start your plans from the FitCoach app on your watch'}</div>
+          </div>
+          ${CHEVRON}
+        </button>
+      ` : ''}
     </div>
   `;
   section.querySelector('#watch').addEventListener('click', () => showConnection(section, state));
+  section.querySelector('#watch-app')?.addEventListener('click', () => (app.linked ? unlinkWatchApp : linkWatchApp)(section));
+}
+
+async function linkWatchApp(section) {
+  const code = await promptDialog({ title: 'Link watch app', label: 'Open FitCoach on your watch and enter the code it shows', placeholder: '123 456', confirmText: 'Link', inputMode: 'numeric', maxLength: 7 });
+  if (!code) return;
+  try {
+    await api('/watch/link', { code });
+    showToast('Watch linked. Your plans appear on it in a few seconds');
+  } catch (e) {
+    showToast(e.status === 409 ? e.message : 'Couldn\'t reach the server', 'error');
+  }
+  renderHealthConnection(section);
+}
+
+async function unlinkWatchApp(section) {
+  const ok = await confirmDialog({ title: 'Unlink watch app?', message: 'The app on your watch can no longer load your plans. Your workouts stay as they are.', confirmText: 'Unlink' });
+  if (!ok) return;
+  try {
+    await api('/watch/unlink');
+    showToast('Watch unlinked');
+  } catch {
+    showToast('Couldn\'t reach the server', 'error');
+  }
+  renderHealthConnection(section);
 }
 
 async function showConnection(section, state) {

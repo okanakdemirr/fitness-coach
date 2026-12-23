@@ -22,14 +22,16 @@ const TEXT = {
     next: (name) => `👉 Sırada: ${name}`, set: (name, n, of) => `💪 ${name}, set ${n}/${of}`, last: (name) => `🔥 Son set: ${name}`,
     timed: (name) => `✅ ${name} tamam`, rest: (s) => `${s} sn dinlen.`, then: (name) => `Sırada: ${name}.`,
     before: 'Geçen sefer', cheers: ['Hadi başla!', 'Yaparsın!', 'Güçlü kal!'],
-    done: '🏁 Tüm setler tamam!', doneBody: 'Harika iş. Kaydetmek için antrenmanı bitir.'
+    done: '🏁 Tüm setler tamam!', doneBody: 'Harika iş. Kaydetmek için antrenmanı bitir.',
+    added: (name) => `⌚ ${name} geçmişe eklendi`, addedBody: (sets, open) => `Saatinden ${sets} set geldi.${open ? ` ${open} sette tekrar eksik, geçmişten tamamlayabilirsin.` : ''}`
   },
   en: {
     test: '🔔 Notifications are on', testBody: 'You will hear from me like this when a rest ends.',
     next: (name) => `👉 Next up: ${name}`, set: (name, n, of) => `💪 ${name}, set ${n} of ${of}`, last: (name) => `🔥 Last set: ${name}`,
     timed: (name) => `✅ ${name} done`, rest: (s) => `Rest ${s} s.`, then: (name) => `Next up: ${name}.`,
     before: 'Last time', cheers: ["Let's go!", "You've got this!", 'Stay strong!'],
-    done: '🏁 All sets done!', doneBody: 'Great work. Finish the workout to save it.'
+    done: '🏁 All sets done!', doneBody: 'Great work. Finish the workout to save it.',
+    added: (name) => `⌚ ${name} added to your history`, addedBody: (sets, open) => `${sets} sets came from your watch.${open ? ` ${open} without reps, which you can fill in there.` : ''}`
   }
 };
 
@@ -163,6 +165,9 @@ export function createNotifier(db, { vapid, contact, send }) {
     remind,
     publicKey: vapid?.publicKey,
     test: (userId) => notify(userId, (t) => ({ title: t.test, body: t.testBody, tag: 'test', url: '#/settings' })),
+    // A workout done on the watch is in the history now
+    added: (userId, name, sets, open) => notify(userId, (t) => ({ title: t.added(name), body: t.addedBody(sets, open), tag: 'watch', url: '#/history' }), 12 * 3600)
+      .catch((e) => console.error('push failed:', e.message)),
     // Timers live in memory, so pick up running rests after a restart
     resume: () => db.prepare('SELECT user_id FROM sessions WHERE ended_at IS NULL').all().forEach((r) => schedule(r.user_id)),
     stop: () => { timers.forEach((list) => list.forEach(clearTimeout)); timers.clear(); }

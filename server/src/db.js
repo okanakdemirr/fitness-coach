@@ -241,6 +241,8 @@ export function trainingStore(db, userId, onSessionChange = () => {}) {
     },
     localTime: (iso) => localTime(timezone, new Date(iso)).time,
     localDate: (iso) => localTime(timezone, new Date(iso)).date,
+    // Also true for a deleted one
+    knowsSession: (id) => Boolean(db.prepare('SELECT 1 FROM sessions WHERE user_id = ? AND id = ?').get(userId, id)),
     // A workout that was done elsewhere. Adding it again replaces it, also after it was deleted.
     addFinished(session) { applySession(session, Infinity); },
     history: (limit) => db.prepare('SELECT * FROM sessions WHERE user_id = ? AND ended_at IS NOT NULL AND NOT deleted ORDER BY started_at DESC LIMIT ?')

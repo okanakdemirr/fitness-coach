@@ -9,6 +9,7 @@ import { createApi, cors } from './api.js';
 import { createNotifier } from './push.js';
 import { createHealth } from './health/health.js';
 import { createHealthPage } from './health/page.js';
+import { createAutoImport } from './health/workouts.js';
 import { createWatch } from './watch.js';
 
 const ICON = fileURLToPath(new URL('../dist/icon.png', import.meta.url));
@@ -16,6 +17,7 @@ const ICON = fileURLToPath(new URL('../dist/icon.png', import.meta.url));
 export function createApp(db, publicUrl, { appOrigins = [], vapid, send, health: healthOptions } = {}) {
   const notifier = createNotifier(db, { vapid, contact: publicUrl, send });
   const health = healthOptions && createHealth(db, healthOptions); // left out: no health data at all
+  const importWorkouts = health && createAutoImport(db, health, notifier);
   const issuerUrl = new URL(publicUrl);
   const resourceUrl = new URL('/mcp', issuerUrl);
   const auth = createAuth(db, resourceUrl);
@@ -38,7 +40,7 @@ export function createApp(db, publicUrl, { appOrigins = [], vapid, send, health:
   if (health) app.use(createHealthPage(db, health, auth.limit));
   const watch = createWatch(db, auth);
   app.use('/watch', watch.router);
-  app.use('/api', auth.requireApp, watch.api, createApi(db, notifier, health, publicUrl));
+  app.use('/api', auth.requireApp, watch.api, createApi(db, notifier, health, publicUrl, importWorkouts));
   // Some clients look for the metadata at the root instead of the /mcp-specific path
   app.get('/.well-known/oauth-protected-resource', (_req, res) => res.redirect(307, '/.well-known/oauth-protected-resource/mcp'));
   app.use(mcpAuthRouter({
@@ -63,5 +65,5 @@ export function createApp(db, publicUrl, { appOrigins = [], vapid, send, health:
     if (!err.status || err.status >= 500) console.error(err);
     if (!res.headersSent) res.status(err.status || 500).json({ error: 'request_failed' });
   });
-  return { app, cleanup: () => { auth.cleanup(); health?.cleanup(); }, notifier, health };
+  return { app, cleanup: () => { auth.cleanup(); health?.cleanup(); }, notifier, health, importWorkouts };
 }

@@ -65,7 +65,7 @@ const subscription = z.object({
   endpoint: text(1000).refine(isPushEndpoint), keys: z.object({ p256dh: text(200).min(1), auth: text(100).min(1) }), lang: z.enum(['tr', 'en']).default('en')
 });
 
-export function createApi(db, notifier, health, publicUrl) {
+export function createApi(db, notifier, health, publicUrl, importWorkouts) {
   const api = express.Router();
   api.use(express.json({ limit: '10mb' }));
   const parse = (schema, req) => {
@@ -116,7 +116,8 @@ export function createApi(db, notifier, health, publicUrl) {
       res.set('Cache-Control', 'no-store').json({ url: url.href });
     });
     api.post('/health/sync', (req, res) => {
-      if (health.state(req.device.userId).connected) health.sync(req.device.userId);
+      const { userId } = req.device;
+      if (health.state(userId).connected) health.sync(userId).then(() => importWorkouts(userId)).catch((e) => console.error('watch import failed:', e.name, e.message));
       res.json(health.state(req.device.userId));
     });
     api.post('/health/disconnect', (req, res) => {

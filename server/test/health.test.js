@@ -13,8 +13,10 @@ import { createApp } from '../src/app.js';
 import { createMcpServer } from '../src/mcp.js';
 import { createGarmin } from '../src/garmin/client.js';
 import { mapDays, utc } from '../src/garmin/map.js';
+import { readSets } from '../src/garmin/fit.js';
+import { deflateRawSync } from 'node:zlib';
 import { addDays } from '../src/health/health.js';
-import { compare, median, performance, rankCorrelation, regularity, trend, usualRange } from '../src/health/analysis.js';
+import { agreement, compare, median, performance, rankCorrelation, regularity, trend, usualRange } from '../src/health/analysis.js';
 
 const KEY = `key-${'a'.repeat(40)}`;
 const OTHER_KEY = `key-${'b'.repeat(40)}`;
@@ -22,6 +24,31 @@ const ALL = ['heart', 'sleep', 'activity', 'stress', 'oxygen'];
 const TODAY = localTime('Europe/Istanbul').date;
 const at = (date, time) => Date.parse(`${date}T${time}:00+03:00`);
 const gmt = (ms) => new Date(ms).toISOString().replace('Z', '');
+
+// ---------- a FIT file like the watch writes ----------
+// [category, step, reps, kilograms, seconds]; null for what the watch did not record
+function fitFile(sets, { type = 1 } = {}) {
+  const fields = [[0, 4, 0x86], [3, 2, 0x84], [4, 2, 0x84], [5, 1, 0x02], [6, 4, 0x86], [7, 4, 0x84], [11, 2, 0x84]];
+  const parts = [Buffer.from([0x40, 0, 0, 225, 0, fields.length, ...fields.flat()])];
+  for (const [category, step, reps, kg, seconds] of sets) {
+    const b = Buffer.alloc(20);
+    b.writeUInt32LE((seconds ?? 0) * 1000, 1); b.writeUInt16LE(reps ?? 0xffff, 5); b.writeUInt16LE(kg === null ? 0xffff : kg * 16, 7); b[9] = type;
+    b.writeUInt32LE(1100000000, 10); b.writeUInt16LE(category ?? 0xffff, 14); b.writeUInt16LE(0xffff, 16); b.writeUInt16LE(step ?? 0xffff, 18);
+    parts.push(b);
+  }
+  const data = Buffer.concat(parts);
+  const head = Buffer.alloc(14);
+  head[0] = 14; head.writeUInt32LE(data.length, 4); head.write('.FIT', 8, 'latin1');
+  return Buffer.concat([head, data, Buffer.alloc(2)]);
+}
+function zip(name, content) {
+  const packed = deflateRawSync(content), n = Buffer.from(name);
+  const local = Buffer.alloc(30), central = Buffer.alloc(46), end = Buffer.alloc(22);
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(8, 8); local.writeUInt16LE(n.length, 26);
+  central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(8, 10); central.writeUInt32LE(packed.length, 20); central.writeUInt16LE(n.length, 28);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 10); end.writeUInt32LE(30 + n.length + packed.length, 16);
+  return Buffer.concat([local, n, packed, central, n, end]);
+}
 
 // ---------- fake Garmin ----------
 const garmin = { requests: [], fail: {}, synced: '', tokens: 0, accounts: { [KEY]: 111, [OTHER_KEY]: 222 }, skip: new Set(), hold: null };
@@ -43,6 +70,12 @@ const answers = [
     duration: 3000, elapsedDuration: 3600, averageHR: 110, maxHR: 150, calories: 300, activityTrainingLoad: 60, differenceBodyBattery: -12, hrTimeInZone_1: 600, hrTimeInZone_2: 900, hrTimeInZone_3: 0, hrTimeInZone_4: 0, hrTimeInZone_5: 0 }] : [])],
   [/dailyHeartRate$/, (q) => ({ heartRateValueDescriptors: [{ index: 1, key: 'timestamp' }, { index: 0, key: 'heartrate' }],
     heartRateValues: [[60, at(q.get('date'), '10:00')], [80, at(q.get('date'), '10:02')], [null, at(q.get('date'), '10:04')], [100, at(q.get('date'), '11:30')]] })],
+  [/activity\/987\/workouts$/, () => [{ workoutName: 'Full Body', steps: [
+    { stepIndex: 0, intensity: 'WARMUP', durationType: 'TIME' },
+    { stepIndex: 1, intensity: 'ACTIVE', durationType: 'REPS', exerciseCategory: 'BENCH_PRESS', exerciseName: 'INCLINE_DUMBBELL_BENCH_PRESS' }, { stepIndex: 2, intensity: 'REST', durationType: 'TIME' },
+    { stepIndex: 3, durationType: 'REPEAT_UNTIL_STEPS_CMPLT', durationValue: 1, targetValue: 2 },
+    { stepIndex: 4, intensity: 'ACTIVE', durationType: 'REPS', exerciseCategory: 'CARRY', exerciseName: 'FARMERS_CARRY', notes: 'Suitcase walk, slow' }] }]],
+  [/files\/activity\/987$/, () => zip('987_ACTIVITY.fit', fitFile([[null, 0, null, null, 300], [0, 1, 10, 22.5, 40], [0, 1, null, null, 40], [3, 4, 12, null, 30], [21, null, 8, null, 30]]))],
   [/heartRateZones\/v2$/, () => [{ sport: 'DEFAULT', zone1Floor: 95, zone2Floor: 114, zone3Floor: 133, zone4Floor: 152, zone5Floor: 171 }]]
 ];
 const jwt = () => `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 86400 })).toString('base64url')}.secret-token-${++garmin.tokens}`;
@@ -61,7 +94,7 @@ const fake = createServer(async (req, res) => {
   if (failing) return res.writeHead(garmin.fail[failing]).end();
   for (const [path, answer] of answers) {
     const m = path.exec(url.pathname);
-    if (m) return res.end(JSON.stringify(answer(url.searchParams, m)));
+    if (m) { const r = answer(url.searchParams, m); return res.end(Buffer.isBuffer(r) ? r : JSON.stringify(r)); }
   }
   res.writeHead(404).end();
 });
@@ -331,6 +364,8 @@ test('recovery compares with the person\'s own days and gives no score; every to
   assert.deepEqual(trends.map((m) => m.direction), ['steady', 'unknown', 'steady']);
   const added = (await tools()).filter((t) => /^get_(health|heart|hrv|sleep|body_battery|stress|daily|recovery|activity|training)/.test(t));
   assert.equal(added.length, 12);
+  assert.deepEqual(data.reading, { result: 'several_signs', signs_of_strain: ['hrv', 'resting_heart_rate'], signals_known: 3 });
+  assert.deepEqual(data.recorded_on_watch.map((a) => a.name), ['Strength']);
   for (const t of added) assert.ok(!(await call(t)).error, t);
 });
 
@@ -358,6 +393,76 @@ test('insights: nights around training, workouts against sleep, heart rate at th
   const less = (await (await assistant()).call('get_training_insights')).data;
   assert.deepEqual([less.fitness.same_effort, less.around_training[0].reason], [[], 'not_permitted']);
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+});
+
+test('a workout recorded only on the watch is added once, with the sets as they were', async () => {
+  const id = users.ana;
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+  const store = trainingStore(db, id);
+  const plan = (name, sets) => ({ name, type: 'reps', uses_weight: true, sets, reps_min: 8, reps_max: 10, rest_seconds: 60 });
+  store.saveWorkout({ name: 'Full body', weekdays: [], exercises: [{ name: 'Isınma', type: 'timed', sets: 1, duration_seconds: 300 }, plan('Incline Dumbbell Press', 3), plan('Suitcase Walk', 1), plan('Leg Press', 2)] });
+  await connect();
+  const { call } = await assistant();
+  assert.equal((await call('get_activity_metrics')).data.activities[0].can_be_added, true);
+  const api = await app();
+  assert.deepEqual((await api('/health/workouts')).workouts.map((w) => [w.id, w.date, w.minutes]), [['987', TODAY, 60]]);
+
+  const shown = await call('add_watch_workout', { activity_id: '987' });
+  assert.deepEqual([shown.saved, store.history(5).length], [false, 0]);
+  assert.deepEqual(shown.exercises, [
+    { name: 'Isınma', sets: 1, logged: [{ set: 1, duration_seconds: 300 }] },
+    { name: 'Incline Dumbbell Press', sets: 3, logged: [{ set: 1, weight_kg: 22.5, reps: 10 }] }, // the second set had no reps
+    { name: 'Suitcase Walk', sets: 1, logged: [{ set: 1, reps: 12 }] },
+    { name: 'Pull up', sets: 1, logged: [{ set: 1, reps: 8 }] },
+    { name: 'Leg Press', sets: 2, logged: [] }
+  ]);
+  assert.deepEqual([shown.not_in_plan, shown.skipped, shown.sets_without_reps, shown.plan_differences], [['Pull up'], ['Leg Press'], 1, ['Incline Dumbbell Press: 2 sets on the watch, 3 in FitCoach']]);
+
+  // The user knows what the watch missed
+  const told = await call('add_watch_workout', { activity_id: '987', told_by_user: [{ exercise: 'incline dumbbell press', set: 2, reps: 9, weight_kg: 20 }] });
+  assert.deepEqual([told.exercises[1].logged[1], told.sets_without_reps], [{ set: 2, weight_kg: 20, reps: 9 }, 0]);
+  assert.match((await call('add_watch_workout', { activity_id: '987', told_by_user: [{ exercise: 'Leg Press', set: 1, reps: 9 }] })).error, /has no set 1/);
+
+  // While the same workout is still open in FitCoach nothing is added
+  store.startSession(store.getWorkout('Full body'));
+  db.prepare('UPDATE sessions SET started_at = ? WHERE user_id = ?').run(new Date(at(TODAY, '10:00')).toISOString(), id);
+  assert.match((await call('add_watch_workout', { activity_id: '987', save: true })).error, /still in progress/);
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+
+  assert.equal((await api('/health/workouts', { activity_id: '987', save: true })).session.name, 'Full body');
+  const [saved] = store.history(5);
+  assert.deepEqual([saved.date, saved.workout_id, store.history(5).length], [TODAY, store.getWorkout('Full body').id, 1]);
+  assert.equal(/bpm|kcal/.test(JSON.stringify(saved)), false);
+  assert.match((await call('add_watch_workout', { activity_id: '987', save: true })).error, /Already in FitCoach/);
+  assert.deepEqual((await api('/health/workouts')).workouts, []);
+  assert.deepEqual((await api(`/health/during/${saved.id}`)).watch, { recorded: true, avg_bpm: 110, max_bpm: 150, kcal: 300, zone_minutes: [10, 15, 0, 0, 0] });
+
+  // Someone else sees and changes nothing
+  const other = await app('ben');
+  assert.deepEqual([(await other('/health/workouts')).workouts, (await other(`/health/during/${saved.id}`)).watch], [[], null]);
+  assert.equal((await other('/health/workouts', { activity_id: '987', save: true })).session, undefined);
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+  garmin.fail = { 'download-service': 503 };
+  assert.match((await call('add_watch_workout', { activity_id: '987' })).error, /cannot be reached/);
+});
+
+test('reading activity files: single sets, rests left out, damaged files refused', () => {
+  const file = fitFile([[0, 1, 10, 22.5, 40], [0, 1, null, null, 40]]);
+  assert.deepEqual(readSets(file).map((s) => [s.category, s.step, s.reps, s.weight_kg, s.seconds]), [[0, 1, 10, 22.5, 40], [0, 1, null, null, 40]]);
+  assert.deepEqual(readSets(zip('a.fit', file)), readSets(file));
+  assert.deepEqual(readSets(fitFile([[0, 1, 10, 20, 40]], { type: 0 })), []);
+  assert.throws(() => readSets(Buffer.from('not an activity file')));
+  assert.throws(() => readSets(zip('a.txt', file)));
+});
+
+test('one sign of strain is not enough, and sleep counts once', () => {
+  const s = (signal, state) => ({ signal, state });
+  const result = (...list) => agreement(list).result;
+  assert.equal(result(s('hrv', 'lower_than_usual'), s('resting_heart_rate', 'usual')), 'one_sign');
+  assert.equal(result(s('sleep_duration', 'lower_than_usual'), s('sleep_score', 'lower_than_usual'), s('hrv', 'usual')), 'one_sign');
+  assert.equal(result(s('sleep_score', 'lower_than_usual'), s('hrv', 'unknown'), s('body_battery_high', 'lower_than_usual')), 'not_enough_data');
+  assert.equal(result(s('sleep_score', 'lower_than_usual'), s('training_load_7_days', 'higher_than_usual')), 'several_signs');
+  assert.equal(result(s('sleep_score', 'usual'), s('hrv', 'higher_than_usual')), 'as_usual');
 });
 
 test('the server remembers when a timed set ended, without showing it to devices', () => {

@@ -49,7 +49,11 @@ export async function api(path, body, { keepalive = false, method = 'POST' } = {
     ...(method === 'POST' && { body: JSON.stringify(body || {}) }),
     signal: AbortSignal.timeout(20000)
   });
-  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
+  if (!res.ok) {
+    // 409 comes with a sentence for the user
+    const text = res.status === 409 ? (await res.json().catch(() => null))?.error : null;
+    throw Object.assign(new Error(text || `HTTP ${res.status}`), { status: res.status });
+  }
   return res.json();
 }
 

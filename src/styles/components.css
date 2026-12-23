@@ -553,6 +553,12 @@ input[type="date"].input {
   border-left: 1px solid var(--border-strong);
 }
 
+.summary-stats.watch-stats {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+}
+
 .summary-value {
   font-size: 19px;
   font-weight: 700;

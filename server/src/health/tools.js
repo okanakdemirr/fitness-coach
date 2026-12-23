@@ -1,12 +1,14 @@
-// Read-only assistant tools for health data. Only added for people who connected a watch.
+// Assistant tools for health data, read-only except add_watch_workout. Only added for people who connected a watch.
 // Every answer says when its data was measured and synced, and why a value is missing.
 import { z } from 'zod';
 import { CATEGORIES, SECTIONS } from './categories.js';
-import { MIN_HISTORY, compare, median, performance, rankCorrelation, regularity, trend, usualRange } from './analysis.js';
+import { MIN_HISTORY, agreement, compare, median, performance, rankCorrelation, regularity, trend, usualRange } from './analysis.js';
 import { addDays } from './health.js';
+import { createImporter, workoutFor } from './workouts.js';
 
 export const HEALTH_INSTRUCTIONS = ' The user also connected a watch; the health tools read its data. Say how old the data is when it matters, using device_synced_at and measured_to. '
-  + 'null means there is no value, never zero; the missing list says why. Never diagnose, and do not judge from one metric: training advice needs at least two signals that agree, and coach notes about injuries come first. '
+  + 'null means there is no value, never zero; the missing list says why. Never diagnose, and do not judge from one metric. Before saying whether to train or how hard, call get_recovery_status: it holds the coach notes, today\'s plan and a reading that needs at least two signals to agree. Coach notes about injuries come before every metric. '
+  + 'For a weekly review combine get_health_trends (7 days), get_history and get_body. '
   + 'If the user describes a symptom such as chest pain or fainting, do not interpret metrics; tell them to see a doctor. Suggest changes to a plan and save them only after the user agrees.';
 
 const SPARSE = 'Not measured every day; the watch estimates it only after some runs, walks or rides.';
@@ -88,10 +90,11 @@ export function registerHealthTools(server, health, store, timezone) {
 
   const answer = (value) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value });
   const fail = (text) => ({ isError: true, content: [{ type: 'text', text }] });
-  function tool(name, title, description, inputSchema, run) {
-    server.registerTool(name, { title, description, inputSchema, annotations: readOnly }, async (input) => {
+  function tool(name, title, description, inputSchema, run, annotations = readOnly) {
+    server.registerTool(name, { title, description, inputSchema, annotations }, async (input) => {
       let result, outcome = 'ok';
       try { result = await run(input); } catch (e) {
+        if (e.readable) return fail(e.message);
         if (!PROBLEMS[e.code]) throw e;
         outcome = e.code;
         result = fail(`${PROBLEMS[e.code]} Daily values that were already read are still available.`);
@@ -186,7 +189,7 @@ export function registerHealthTools(server, health, store, timezone) {
     });
 
   tool('get_recovery_status', 'Get recovery status',
-    'Recovery signals for one day, each compared with this person\'s own last 28 days: HRV, resting heart rate, sleep, Body Battery and training load. There is no overall score on purpose. Advise a lighter session only when at least two signals point the same way, and read coach notes first.',
+    'The first call for "am I ready to train?" and "should I go lighter?". Recovery signals for one day, each compared with this person\'s own last 28 days: HRV, resting heart rate, sleep, Body Battery and training load. There is no score on purpose; reading says how many independent signals agree. Only several_signs is a reason to suggest a lighter session, one_sign is not. Also returns the coach notes and the plans of that weekday: an injury note comes before every metric.',
     oneDay, ({ date = today() }) => {
       const problem = check(date, date);
       if (problem) return fail(problem);
@@ -204,7 +207,13 @@ export function registerHealthTools(server, health, store, timezone) {
         };
       });
       signals.push(load(date));
-      return answer(envelope({ date, signals }, { from: date, to: date, days, sections: ['hrv', 'heart', 'sleep', 'body_battery'] }));
+      const weekday = new Date(date).toLocaleDateString('en', { weekday: 'long', timeZone: 'UTC' }).toLowerCase();
+      return answer(envelope({
+        date, reading: agreement(signals), signals,
+        coach_notes: store.listRecords('note').map(({ data }) => data.text),
+        planned: store.listWorkouts().filter((w) => w.weekdays.includes(weekday)).map((w) => ({ name: w.name, notes: w.notes ?? null, done: store.history(20).some((s) => s.workout_id === w.id && s.date === date) })),
+        recorded_on_watch: !health.allows('activity') ? null : health.activities(addDays(date, -1), addDays(date, 2)).filter((a) => local(a.started_at).slice(0, 10) === date).map((a) => ({ name: a.name ?? null, started_at: local(a.started_at) }))
+      }, { from: date, to: date, days, sections: ['hrv', 'heart', 'sleep', 'body_battery'] }));
     });
 
   // The last 7 days against the 4 weeks before them. Workouts recorded only in FitCoach carry no load.
@@ -227,25 +236,16 @@ export function registerHealthTools(server, health, store, timezone) {
     };
   }
 
-  // A FitCoach workout that ran at the same time
-  function workoutFor(a, sessions) {
-    const from = Date.parse(a.started_at), to = from + a.elapsed_s * 1000;
-    return sessions.map((s) => {
-      const start = Date.parse(s.started_at), end = Date.parse(s.ended_at);
-      return { s, shared: (Math.min(to, end) - Math.max(from, start)) / Math.min(to - from, end - start) };
-    }).filter((x) => x.shared >= 0.5).sort((x, y) => y.shared - x.shared)[0]?.s;
-  }
-
   tool('get_activity_metrics', 'Get activity metrics',
     'Activities recorded on the watch, newest first: heart rate, minutes in heart rate zones, training load and effect, calories, and the FitCoach workout done at the same time. Pass activity_id for one activity with its heart rate over time. Sets and weights are in get_history.',
     { ...range, activity_id: z.string().regex(/^[\w-]{1,40}$/).optional() }, async ({ activity_id, to = today(), from = addDays(to, -29) }) => {
       if (!health.allows('activity')) return fail(`The user did not allow "${CATEGORIES.activity}".`);
       const sessions = store.history(400);
-      const show = ({ zone_seconds, elapsed_s, ...a }) => {
+      const show = ({ zone_seconds, elapsed_s, has_sets, ...a }) => {
         const s = workoutFor({ elapsed_s, ...a }, sessions);
         return {
           ...a, started_at: local(a.started_at), avg_bpm: a.avg_bpm ?? null, max_bpm: a.max_bpm ?? null,
-          zone_minutes: zone_seconds?.map((v) => (v === null ? null : Math.round(v / 6) / 10)) ?? null, fitcoach_workout: s ? { name: s.name, date: s.date } : null
+          zone_minutes: zone_seconds?.map((v) => (v === null ? null : Math.round(v / 6) / 10)) ?? null, fitcoach_workout: s ? { name: s.name, date: s.date } : null, ...(has_sets && !s && { can_be_added: true })
         };
       };
       const wrap = (data, list) => ({
@@ -269,6 +269,18 @@ export function registerHealthTools(server, health, store, timezone) {
       const list = health.activities(addDays(from, -1), addDays(to, 2)).filter((a) => { const d = local(a.started_at).slice(0, 10); return d >= from && d <= to; });
       return answer(wrap({ from, to, activities: list.slice(0, 50).map(show), total: list.length, note: 'A workout done without starting an activity on the watch does not appear here.' }, list));
     });
+
+  tool('add_watch_workout', 'Add watch workout',
+    'Copy a strength workout that was recorded only on the watch (can_be_added in get_activity_metrics) into the FitCoach training history, with its real sets, reps and weights. First call it with save false and show the user what would be added; save only after they agree. Never adds the same workout twice and changes nothing on the watch account. A set without reps was not counted by the watch: ask the user, do not guess, and pass the answer in told_by_user.',
+    { activity_id: z.string().regex(/^[\w-]{1,40}$/), save: z.boolean().default(false),
+      told_by_user: z.array(z.object({ exercise: z.string().min(1).max(200), set: z.number().int().min(1).max(30), reps: z.number().int().min(1).max(500).optional(), weight_kg: z.number().positive().max(1000).optional() })).max(100).default([])
+        .describe('Only what the user says about sets the watch recorded incompletely or wrong') }, async ({ activity_id, save, told_by_user }) => {
+      const { session, report } = await createImporter(health, store)[save ? 'add' : 'read'](activity_id, told_by_user);
+      return answer({
+        saved: save, name: session.name, date: session.date, started_at: local(session.started_at), ended_at: local(session.ended_at),
+        exercises: session.exercises.map((e) => ({ name: e.name, sets: e.sets, logged: e.logged })), ...report
+      });
+    }, { ...readOnly, readOnlyHint: false });
 
   const AROUND = ['hrv', 'resting_heart_rate', 'sleep_duration'];
   const MIN_NIGHTS = 5;

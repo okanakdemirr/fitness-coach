@@ -3,6 +3,7 @@ import express from 'express';
 import { z } from 'zod';
 import { createLinkToken, trainingStore } from './db.js';
 import { isPushEndpoint } from './push.js';
+import { createImporter } from './health/workouts.js';
 
 export const cors = (origins) => (req, res, next) => {
   const { origin } = req.headers;
@@ -123,6 +124,26 @@ export function createApi(db, notifier, health, publicUrl) {
       health.disconnect(req.device.userId, { deleteData: delete_data });
       res.json(health.state(req.device.userId));
     });
+    // Workouts recorded only on the watch, and what the watch measured during a logged one
+    const importer = (req) => {
+      const watch = health.reader(req.device.userId);
+      return watch && createImporter(watch, trainingStore(db, req.device.userId, notifier.schedule));
+    };
+    const readable = (work) => async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      try { res.json(await work(req)); } catch (e) {
+        if (!e.readable && !['rejected', 'limited', 'unavailable'].includes(e.code)) throw e;
+        res.status(e.readable ? 409 : 503).json({ error: e.readable ? e.message : e.code });
+      }
+    };
+    api.get('/health/workouts', readable((req) => ({ workouts: importer(req)?.open() ?? [] })));
+    api.post('/health/workouts', readable(async (req) => {
+      const { activity_id, save } = parse(z.object({ activity_id: z.string().regex(/^[\w-]{1,40}$/), save: z.boolean() }), req);
+      const from = importer(req);
+      if (!from) throw Object.assign(new Error('No watch is connected.'), { readable: true });
+      return from[save ? 'add' : 'read'](activity_id);
+    }));
+    api.get('/health/during/:id', readable(async (req) => ({ watch: await importer(req)?.during(req.params.id) ?? null })));
   }
   api.post('/logout', (req, res) => { req.device.signOut(); res.json({ ok: true }); });
   api.use((_req, res) => res.status(404).json({ error: 'not_found' }));

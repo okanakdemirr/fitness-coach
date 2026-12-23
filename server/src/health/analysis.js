@@ -20,7 +20,23 @@ export function usualRange(values, step) {
 
 export const compare = (value, range) => (value === null || !range ? 'unknown' : value < range.low ? 'lower_than_usual' : value > range.high ? 'higher_than_usual' : 'usual');
 
-// `recent` and `earlier` hold one entry per day, null when there is no value
+// Which signals point to strain, and whether enough of them agree. Sleep length and score are one signal.
+// Body Battery is left out: the watch works it out from the others, so it would count them twice.
+const STRAIN = {
+  hrv: ['hrv', 'lower_than_usual'], resting_heart_rate: ['resting_heart_rate', 'higher_than_usual'],
+  sleep_duration: ['sleep', 'lower_than_usual'], sleep_score: ['sleep', 'lower_than_usual'], training_load_7_days: ['training_load', 'higher_than_usual']
+};
+export function agreement(signals) {
+  const known = new Set(), strained = new Set();
+  for (const { signal, state } of signals) {
+    if (!STRAIN[signal] || state === 'unknown') continue;
+    const [group, bad] = STRAIN[signal];
+    known.add(group);
+    if (state === bad) strained.add(group);
+  }
+  return { result: strained.size >= 2 ? 'several_signs' : known.size < 2 ? 'not_enough_data' : strained.size ? 'one_sign' : 'as_usual', signs_of_strain: [...strained], signals_known: known.size };
+}
+
 // How much a time of day moves from night to night, in minutes around its median. Times are minutes after
 // noon, so 23:30 and 00:30 are an hour apart. null with fewer than 7 nights.
 export function regularity(minutes) {
@@ -58,6 +74,7 @@ export function performance(sessions) {
   });
 }
 
+// `recent` and `earlier` hold one entry per day, null when there is no value
 export function trend(recent, earlier, step) {
   const have = (list) => list.filter((v) => v !== null);
   const a = have(recent), b = have(earlier);

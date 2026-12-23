@@ -47,6 +47,7 @@ src/
   sync.js                   # Account + two-way sync with the server (offline-first)
   syncFormat.js             # Pure app <-> server conversions and the three-way merge
   push.js                   # Web Push subscription for this device
+  healthConnection.js       # Settings section for the optional watch connection
   analytics.js              # Derived stats: streaks, volume, PRs, e1RM, exercise history
   theme.js                  # dark / light / system theme handling
   charts.js                 # Dependency-free SVG line and bar charts
@@ -80,6 +81,8 @@ server/
   src/auth.js               # OAuth for assistants, password sign-in for the app
   src/mcp.js                # MCP tools
   src/api.js, push.js       # JSON API for the app; rest-end and reminder notifications
+  src/garmin/               # Garmin Personal API: requests (client.js) and field names (map.js)
+  src/health/               # Optional health data: consent, encryption, sync, MCP tools; knows no provider
   widget/                   # Workout card shown inside ChatGPT/Claude
   src/backup.js             # Nightly database copy (fitcoach-backup.timer)
   test/                     # node --test
@@ -98,6 +101,9 @@ Each page module in `src/pages/` exports a single function (e.g., `dashboardPage
 
 ### Sync
 `localStorage` is what the app reads; `sync.js` compares each template/workout with a hash of what the server last had, so code that edits data does not report changes. The active workout is merged set by set (`mergeSession`). When data changes remotely, the current page's `content.onDataChange` runs; pages set it if they can redraw safely. Prescribed values (type, rep range, duration, rest, note) live in `exercise.plan` with the server's field names; use `pickPlan()` to build one. The timer of a timed set is shared too (`exercise.timers` on the server: `ends_at` while running, `left` while paused); when it runs out the server logs the set and sends a notification (`push.js`), and an open app or card logs the same set itself. The server stores kilograms. Body weight, height, own exercises, reminders, coach notes and settings sync as small `kind:key` records (`RECORD_KINDS` in `syncFormat.js`, `KINDS` in `server/src/api.js`); the weight unit stays per device. When adding a kind, deploy the server before the app; devices then fetch everything once more by themselves (`kinds` in the sync state). A template's `weekdays` repeat every week; nothing is created ahead, each page works out what is due from them (`schedule.js`). A template's `notes` is advice shown while training; a workout's `notes` is what the user wrote about it.
+
+### Health data
+Optional and per person. Without a connection there are no Garmin requests and the MCP tool list is unchanged; keep it that way. Only `src/garmin/` knows Garmin's fields, `src/health/` works with FitCoach's own names. The key is entered on the server's one-time page (`/connect-health`), never in the app. Daily summaries are sealed with one key file per user outside the database (`vault.js`); values within a day are read live and not stored. Everything is filtered by the categories the person allowed (`categories.js`). A missing value is `null` with a reason, never zero. Never log values, keys or tokens, and never put health data in sessions or `localStorage`. Tests use a fake Garmin server.
 
 ### Updates
 The opening screen (inline in `index.html`) looks for a new service worker before the app is shown, reloads once if there is one, and opens anyway when offline or slow. After that the page never reloads by itself: `main.js` offers a found update with a toast, and not during a workout.

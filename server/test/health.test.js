@@ -1,0 +1,360 @@
+// The optional watch connection, against a fake Garmin server. Never touches a real account.
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createUser, localTime, openDb, trainingStore } from '../src/db.js';
+import { createApp } from '../src/app.js';
+import { createMcpServer } from '../src/mcp.js';
+import { createGarmin } from '../src/garmin/client.js';
+import { mapDays, utc } from '../src/garmin/map.js';
+import { addDays } from '../src/health/health.js';
+import { compare, median, trend, usualRange } from '../src/health/analysis.js';
+
+const KEY = `key-${'a'.repeat(40)}`;
+const OTHER_KEY = `key-${'b'.repeat(40)}`;
+const ALL = ['heart', 'sleep', 'activity', 'stress', 'oxygen'];
+const TODAY = localTime('Europe/Istanbul').date;
+const at = (date, time) => Date.parse(`${date}T${time}:00+03:00`);
+const gmt = (ms) => new Date(ms).toISOString().replace('Z', '');
+
+// ---------- fake Garmin ----------
+const garmin = { requests: [], fail: {}, synced: '', tokens: 0, accounts: { [KEY]: 111, [OTHER_KEY]: 222 }, skip: new Set(), hold: null };
+const between = (from, to) => Array.from({ length: (Date.parse(to) - Date.parse(from)) / 864e5 + 1 }, (_, i) => addDays(from, i)).filter((d) => d <= TODAY && !garmin.skip.has(d));
+const answers = [
+  [/usersummary\/daily$/, (q) => ({ userProfileId: garmin.account, lastSyncTimestampGMT: garmin.synced, calendarDate: q.get('calendarDate') })],
+  [/dailysummaries$/, (q) => ({ data: between(q.get('startDate'), q.get('endDate')).map((d) => ({
+    calendarDate: d, source: 'garmin', includesWellnessData: true, wellnessChronology: { startTimestampGmt: gmt(at(d, '00:00')), endTimestampGmt: gmt(at(d, '12:00')) },
+    movement: { steps: { value: 0, goal: 8000, distanceInMeters: 0 } }, calories: { burnedActive: 300, burnedResting: 1700 }, intensityMinutes: { moderate: 0, vigorous: 0 },
+    heartRate: { minValue: 50, maxValue: 120, restingValue: d === TODAY ? 70 : 55 }, stress: { avgLevel: -1 }, bodyBattery: { minValue: 20, maxValue: 90, chargedValue: 60, drainedValue: 55, latestValue: 40 },
+    respiration: { avgValue: 14 }, pulseOx: { avgValue: 0 } })) })],
+  [/hrv\/daily\/([\d-]+)\/([\d-]+)$/, (_q, m) => ({ hrvSummaries: between(m[1], m[2]).map((d) => ({ calendarDate: d, lastNightAvg: d === TODAY ? 30 : 50, weeklyAvg: 49, status: 'BALANCED', baseline: { balancedLow: 45, balancedUpper: 60 } })) })],
+  [/dailySleepSummariesByDate$/, (q) => between(q.get('startDate'), q.get('endDate')).map((d) => ({
+    calendarDate: d, sleepTimeSeconds: 27000, deepSleepSeconds: 5400, lightSleepSeconds: 16200, remSleepSeconds: 5400, awakeSleepSeconds: 0, avgHeartRate: 52, averageSpO2Value: 96, avgSleepStress: 14,
+    sleepStartTimestampGMT: at(addDays(d, -1), '23:30'), sleepEndTimestampGMT: at(d, '07:00'), sleepScores: { overall: { value: 82, qualifierKey: 'GOOD' } } }))],
+  [/maxmet\/daily/, () => []],
+  [/search\/activities$/, (q) => (q.get('endDate') === TODAY && q.get('start') === '0' ? [{
+    activityId: 987, activityName: 'Strength', activityType: { typeKey: 'strength_training' }, startTimeGMT: new Date(at(TODAY, '10:00')).toISOString().slice(0, 19).replace('T', ' '),
+    duration: 3000, elapsedDuration: 3600, averageHR: 110, maxHR: 150, calories: 300, activityTrainingLoad: 60, differenceBodyBattery: -12, hrTimeInZone_1: 600, hrTimeInZone_2: 900, hrTimeInZone_3: 0, hrTimeInZone_4: 0, hrTimeInZone_5: 0 }] : [])],
+  [/dailyHeartRate$/, (q) => ({ heartRateValueDescriptors: [{ index: 1, key: 'timestamp' }, { index: 0, key: 'heartrate' }],
+    heartRateValues: [[60, at(q.get('date'), '10:00')], [80, at(q.get('date'), '10:02')], [null, at(q.get('date'), '10:04')], [100, at(q.get('date'), '11:30')]] })],
+  [/heartRateZones\/v2$/, () => [{ sport: 'DEFAULT', zone1Floor: 95, zone2Floor: 114, zone3Floor: 133, zone4Floor: 152, zone5Floor: 171 }]]
+];
+const jwt = () => `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 86400 })).toString('base64url')}.secret-token-${++garmin.tokens}`;
+const fake = createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  garmin.requests.push(url.pathname);
+  const { authorization: auth = '' } = req.headers;
+  if (url.pathname.endsWith('/token')) {
+    garmin.account = garmin.accounts[auth.replace('ApiKey ', '')];
+    if (!garmin.account) return res.writeHead(401).end();
+    return res.end(garmin.token = jwt());
+  }
+  if (auth !== `Bearer ${garmin.token}`) return res.writeHead(401).end();
+  if (garmin.hold) await garmin.hold;
+  const failing = Object.keys(garmin.fail).find((k) => url.pathname.includes(k));
+  if (failing) return res.writeHead(garmin.fail[failing]).end();
+  for (const [path, answer] of answers) {
+    const m = path.exec(url.pathname);
+    if (m) return res.end(JSON.stringify(answer(url.searchParams, m)));
+  }
+  res.writeHead(404).end();
+});
+
+// ---------- FitCoach ----------
+let dir, db, http, base, health, logs = [];
+const users = {};
+const listen = async (server) => { server.listen(0, '127.0.0.1'); await new Promise((r) => server.once('listening', r)); return `http://127.0.0.1:${server.address().port}`; };
+const original = { log: console.log, error: console.error };
+
+before(async () => {
+  console.log = console.error = (...a) => logs.push(a.join(' '));
+  dir = mkdtempSync(join(tmpdir(), 'fitcoach-health-'));
+  const url = await listen(fake);
+  db = openDb(':memory:');
+  http = createServer();
+  base = await listen(http);
+  const created = createApp(db, base, { health: { dir: join(dir, 'keys'), source: { name: 'garmin', title: 'Garmin', open: createGarmin({ baseUrl: url, retryDelays: [1, 1] }) } } });
+  health = created.health;
+  http.on('request', created.app);
+  for (const name of ['ana', 'ben']) users[name] = createUser(db, name, `${name}-password`);
+});
+after(() => { Object.assign(console, original); for (const s of [http, fake]) { s.close(); s.closeAllConnections(); } rmSync(dir, { recursive: true, force: true }); });
+beforeEach(() => {
+  for (const u of Object.values(users)) health.disconnect(u, { deleteData: true });
+  Object.assign(garmin, { requests: [], fail: {}, synced: gmt(at(TODAY, '08:00')), skip: new Set(), hold: null });
+});
+
+const connect = async (name = 'ana', categories = ALL, key = KEY) => {
+  await health.connect(users[name], { key, categories, keyExpires: '2030-01-01' });
+  await health.idle();
+};
+async function assistant(name = 'ana') {
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'test', version: '1' });
+  await Promise.all([createMcpServer(db, users[name], () => {}, base, health).connect(a), client.connect(b)]);
+  return { client, tools: async () => (await client.listTools()).tools.map((t) => t.name), call: async (tool, args = {}) => { const r = await client.callTool({ name: tool, arguments: args }); return r.isError ? { error: r.content[0].text } : r.structuredContent; } };
+}
+async function app(name = 'ana') {
+  const { token } = await (await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: name, password: `${name}-password` }) })).json();
+  return async (path, body) => (await fetch(`${base}/api${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, ...(body && { body: JSON.stringify(body) }) })).json();
+}
+
+test('without a watch nothing changes: same tools, same instructions, no request to Garmin', async () => {
+  const { client, tools } = await assistant();
+  const plain = createMcpServer(db, users.ana, () => {}, base);
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const old = new Client({ name: 'test', version: '1' });
+  await Promise.all([plain.connect(a), old.connect(b)]);
+  assert.deepEqual(await client.listTools(), await old.listTools());
+  assert.equal(client.getInstructions(), old.getInstructions());
+  assert.equal((await tools()).some((t) => /health|sleep|hrv/.test(t)), false);
+  await health.poll();
+  const api = await app();
+  assert.deepEqual(await api('/health'), { source: 'Garmin', connected: false, days: 0 });
+  assert.equal((await api('/health/sync', {})).connected, false);
+  assert.equal(garmin.requests.length, 0);
+});
+
+test('the one-time page checks the key, connects, and works only once', async () => {
+  const api = await app();
+  const { url } = await api('/health/link', {});
+  const token = new URL(url).searchParams.get('token');
+  const page = await fetch(url);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-security-policy'), /default-src 'none'/);
+  assert.match(await page.text(), /OpenAI or Anthropic/);
+  const send = (fields) => fetch(`${base}/connect-health`, { method: 'POST', body: new URLSearchParams([['token', token], ['expires', '2030-01-01'], ...fields]) });
+  assert.equal((await send([['key', KEY]])).status, 400); // nothing chosen
+  const refused = await send([['key', `wrong-${'c'.repeat(40)}`], ['categories', 'sleep']]);
+  assert.equal(refused.status, 400);
+  const text = await refused.text();
+  assert.match(text, /did not accept/);
+  assert.equal(text.includes('cccc'), false); // the key is not sent back
+  assert.equal((await api('/health')).connected, false);
+  assert.equal((await send([['key', KEY], ['categories', 'sleep'], ['categories', 'heart']])).status, 200);
+  await health.idle();
+  const state = await api('/health');
+  assert.deepEqual([state.connected, state.categories, state.days, state.error], [true, ['heart', 'sleep'], 90, null]);
+  assert.equal((await fetch(url)).status, 400);
+  assert.equal((await send([['key', KEY], ['categories', 'sleep']])).status, 400);
+});
+
+test('keys, tokens and values are nowhere in the database, answers or logs; the key file is private', async () => {
+  await connect();
+  const { call } = await assistant();
+  const seen = JSON.stringify([await call('get_health_summary'), await call('get_health_data_freshness'), await (await app())('/health')]);
+  const stored = JSON.stringify(['health_sources', 'health_days', 'health_activities', 'health_log'].map((t) => db.prepare(`SELECT * FROM ${t}`).all()));
+  for (const text of [seen, stored, logs.join('\n')]) for (const secret of [KEY, 'secret-token']) assert.equal(text.includes(secret), false);
+  assert.equal(/resting_bpm|asleep_min/.test(stored + logs.join('\n')), false);
+  const [file] = readdirSync(join(dir, 'keys'));
+  assert.equal(statSync(join(dir, 'keys', file)).mode & 0o777, 0o600);
+});
+
+test('reads again only when the watch synced, and repeating a sync adds nothing twice', async () => {
+  await connect();
+  const count = () => db.prepare('SELECT (SELECT COUNT(*) FROM health_days) d, (SELECT COUNT(*) FROM health_activities) a').get();
+  assert.deepEqual({ ...count() }, { d: 90, a: 1 });
+  garmin.requests = [];
+  await health.poll();
+  assert.deepEqual(garmin.requests, ['/usersummary-service/usersummary/daily']);
+  garmin.synced = gmt(at(TODAY, '09:00'));
+  garmin.requests = [];
+  await health.poll();
+  assert.equal(garmin.requests.filter((p) => p.endsWith('dailysummaries')).length, 1); // the last days, not the history
+  assert.deepEqual({ ...count() }, { d: 90, a: 1 });
+});
+
+test('missing is null with a reason, never zero; a real zero stays', async () => {
+  garmin.skip.add(addDays(TODAY, -2));
+  await connect('ana', ['activity', 'stress', 'heart']);
+  const { call } = await assistant();
+  const day = await call('get_health_summary', { date: addDays(TODAY, -1) });
+  assert.equal(day.data.activity.steps, 0);
+  assert.equal(day.data.stress, null);
+  assert.equal(day.data.sleep, null);
+  assert.deepEqual(day.missing.map((m) => [m.what, m.reason]), [['sleep', 'not_permitted'], ['stress', 'not_measured'], ['oxygen', 'not_permitted']]);
+  const week = await call('get_hrv');
+  assert.deepEqual(week.coverage, { days_expected: 7, days_with_data: 6 });
+  assert.deepEqual(week.missing, [{ what: 'hrv', reason: 'not_measured', days: [addDays(TODAY, -2)] }]);
+  assert.equal((await call('get_hrv', { from: addDays(TODAY, -95), to: addDays(TODAY, -95) })).missing[0].reason, 'not_fetched');
+  assert.ok((await call('get_sleep', { from: TODAY, to: addDays(TODAY, 1) })).error);
+  assert.ok((await call('get_sleep', { from: '2020-01-01' })).error);
+});
+
+test('a watch that has not synced today says so', async () => {
+  garmin.skip.add(TODAY);
+  garmin.synced = gmt(at(addDays(TODAY, -1), '22:00'));
+  await connect();
+  const { call } = await assistant();
+  const r = await call('get_sleep', { from: TODAY });
+  assert.deepEqual([r.missing[0].reason, r.device_synced_at], ['not_synced', `${addDays(TODAY, -1)}T22:00+03:00`]);
+});
+
+test('what was not allowed is never asked for or stored', async () => {
+  await connect('ana', ['sleep']);
+  assert.equal(garmin.requests.some((p) => /hrv|activities|maxmet/.test(p)), false);
+  const { call } = await assistant();
+  const { data } = await call('get_sleep', { from: TODAY });
+  assert.deepEqual([data.days[0].asleep_min, data.days[0].awake_min, data.days[0].avg_bpm, data.days[0].avg_oxygen_pct], [450, 0, null, null]);
+  assert.deepEqual([data.days[0].from, data.days[0].to], [`${addDays(TODAY, -1)}T23:30+03:00`, `${TODAY}T07:00+03:00`]);
+  garmin.requests = [];
+  const heart = await call('get_heart_rate', { resolution: 'hourly' });
+  assert.deepEqual([heart.data.resting_bpm, heart.missing[0].reason, garmin.requests.length], [null, 'not_permitted', 0]);
+  assert.ok((await call('get_activity_metrics')).error);
+});
+
+test('taking back a category removes its data at once; adding one reads the history again', async () => {
+  await connect();
+  await health.connect(users.ana, { categories: ['sleep'], keyExpires: '2030-01-01' });
+  assert.deepEqual([...health.reader(users.ana).days(TODAY, TODAY).get(TODAY) ? Object.keys(health.reader(users.ana).days(TODAY, TODAY).get(TODAY)) : []].sort(), ['measured', 'sleep']);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM health_activities').get().n, 0);
+  await health.idle();
+  await health.connect(users.ana, { categories: ['sleep', 'heart'], keyExpires: '2030-01-01' });
+  await health.idle();
+  assert.equal(health.reader(users.ana).days(addDays(TODAY, -89), TODAY).get(addDays(TODAY, -89)).heart.resting_bpm, 55);
+});
+
+test('one failing answer keeps the rest, and the gap is filled later', async () => {
+  garmin.fail = { 'sleep-service': 500 };
+  await connect();
+  const { call } = await assistant();
+  assert.equal(health.state(users.ana).error, 'partial');
+  const s = await call('get_health_summary');
+  assert.deepEqual([s.data.heart.resting_bpm, s.data.sleep], [70, null]);
+  assert.match(s.problem, /incomplete/);
+  garmin.fail = {};
+  await health.sync(users.ana);
+  assert.deepEqual([health.state(users.ana).error, (await call('get_sleep')).coverage.days_with_data], [null, 7]);
+  // A later failure does not erase what is already there
+  garmin.fail = { 'sleep-service': 500 };
+  garmin.synced = gmt(at(TODAY, '11:00'));
+  await health.sync(users.ana);
+  assert.equal((await call('get_sleep')).coverage.days_with_data, 7);
+});
+
+test('an outage, a full stop or a deleted key: stored data stays, training is not affected, retries slow down', async () => {
+  await connect();
+  for (const [fail, code] of [[{ usersummary: 503 }, 'unavailable'], [{ usersummary: 429 }, 'limited']]) {
+    garmin.fail = fail;
+    await health.sync(users.ana);
+    assert.equal(health.state(users.ana).error, code);
+  }
+  garmin.requests = [];
+  await health.poll(); // waits before the next try
+  assert.equal(garmin.requests.length, 0);
+  const { call } = await assistant();
+  assert.equal((await call('get_heart_rate')).data.resting_bpm, 70);
+  const store = trainingStore(db, users.ana);
+  store.saveWorkout({ name: 'Push', weekdays: [], exercises: [{ name: 'Bench', sets: 1, reps_min: 5, reps_max: 5 }] });
+  assert.ok(!(await call('start_workout', { workout_name: 'Push' })).error);
+  assert.ok(!(await call('finish_workout')).error);
+  garmin.fail = {};
+  garmin.token = 'expired';
+  await health.sync(users.ana); // a new access token is fetched without help
+  assert.equal(health.state(users.ana).error, null);
+  delete garmin.accounts[KEY];
+  garmin.token = 'expired';
+  await health.sync(users.ana);
+  assert.equal(health.state(users.ana).error, 'rejected');
+  assert.match((await call('get_heart_rate', { resolution: 'hourly' })).error, /new key/);
+  garmin.accounts[KEY] = 111;
+});
+
+test('disconnecting keeps or deletes; deleted data cannot be read even from an old copy', async () => {
+  await connect();
+  const copy = db.prepare('SELECT date, sealed FROM health_days LIMIT 1').get();
+  const api = await app();
+  assert.deepEqual((({ connected, days }) => [connected, days])(await api('/health/disconnect', { delete_data: false })), [false, 90]);
+  assert.equal((await (await assistant()).tools()).includes('get_sleep'), false);
+  garmin.requests = [];
+  await health.poll();
+  assert.equal(garmin.requests.length, 0);
+  await assert.rejects(health.connect(users.ana, { categories: ALL }), { code: 'no_key' });
+  assert.equal((await api('/health/disconnect', { delete_data: true })).days, 0);
+  assert.deepEqual(readdirSync(join(dir, 'keys')), []);
+  await connect(); // a new encryption key
+  db.prepare('UPDATE health_days SET sealed = ? WHERE date = ?').run(copy.sealed, copy.date);
+  assert.throws(() => health.reader(users.ana).days(copy.date, copy.date));
+});
+
+test('disconnecting during a sync stores nothing afterwards', async () => {
+  let release;
+  await connect();
+  garmin.synced = gmt(at(TODAY, '10:00'));
+  garmin.hold = new Promise((r) => { release = r; });
+  const under = health.sync(users.ana);
+  await new Promise((r) => setTimeout(r, 30));
+  health.disconnect(users.ana, { deleteData: true });
+  release();
+  await under;
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM health_days').get().n, 0);
+  assert.deepEqual(health.state(users.ana), { source: 'Garmin', connected: false, days: 0 });
+});
+
+test('people stay separate, and another account never mixes with the old one', async () => {
+  await connect('ana');
+  assert.equal((await (await assistant('ben')).tools()).includes('get_sleep'), false);
+  assert.equal((await (await app('ben'))('/health')).days, 0);
+  health.disconnect(users.ana);
+  garmin.skip = new Set(between(addDays(TODAY, -89), addDays(TODAY, -10)));
+  await connect('ana', ALL, OTHER_KEY);
+  assert.equal(health.state(users.ana).days, 10);
+});
+
+test('activities: zones, the heart rate during it, and the FitCoach workout at the same time', async () => {
+  await connect();
+  trainingStore(db, users.ana).sync({ since: 0, workouts: [], sessions: [{ id: 's1', name: 'Full Body', date: TODAY, started_at: new Date(at(TODAY, '10:05')).toISOString(), ended_at: new Date(at(TODAY, '10:55')).toISOString(), exercises: [] }] });
+  const { call } = await assistant();
+  const { data } = await call('get_activity_metrics');
+  assert.equal(data.total, 1);
+  const [a] = data.activities;
+  assert.deepEqual([a.id, a.zone_minutes, a.fitcoach_workout?.name, a.started_at], ['987', [10, 15, 0, 0, 0], 'Full Body', `${TODAY}T10:00+03:00`]);
+  const one = (await call('get_activity_metrics', { activity_id: '987' })).data;
+  assert.deepEqual(one.heart_rate.points, [[0, 60], [2, 80]]);
+  assert.equal(one.zone_lower_limits_bpm[0], 95);
+  assert.deepEqual((await call('get_heart_rate', { resolution: 'hourly' })).data.hours, [{ hour: '10:00', avg: 70, min: 60, max: 80 }, { hour: '11:00', avg: 100, min: 100, max: 100 }]);
+});
+
+test('recovery compares with the person\'s own days and gives no score; every tool answers', async () => {
+  await connect();
+  const { call, tools } = await assistant();
+  const { data } = await call('get_recovery_status');
+  const state = Object.fromEntries(data.signals.map((s) => [s.signal, s.state]));
+  assert.deepEqual(state, { hrv: 'lower_than_usual', resting_heart_rate: 'higher_than_usual', sleep_duration: 'usual', sleep_score: 'usual', body_battery_high: 'usual', training_load_7_days: 'unknown' });
+  const trends = (await call('get_health_trends', { days: 90, metrics: ['steps', 'stress', 'hrv'] })).data.metrics;
+  assert.deepEqual(trends.map((m) => m.direction), ['steady', 'unknown', 'steady']);
+  const added = (await tools()).filter((t) => /^get_(health|heart|hrv|sleep|body_battery|stress|daily|recovery|activity)/.test(t));
+  assert.equal(added.length, 11);
+  for (const t of added) assert.ok(!(await call(t)).error, t);
+});
+
+test('old days are deleted after 400 days', async () => {
+  await connect();
+  db.prepare('UPDATE health_days SET date = ? WHERE date = ?').run(addDays(TODAY, -401), addDays(TODAY, -89));
+  health.cleanup();
+  assert.equal(health.state(users.ana).days, 89);
+});
+
+test('calculations: medians, odd days, too little history', () => {
+  assert.equal(median([3, 1, 2]), 2);
+  assert.equal(usualRange(Array(13).fill(50), 2), null);
+  const usual = usualRange([...Array(13).fill(50), 200], 2);
+  assert.deepEqual([usual.low, usual.high], [48, 52]);
+  assert.deepEqual([compare(null, usual), compare(50, null), compare(47, usual)], ['unknown', 'unknown', 'lower_than_usual']);
+  assert.equal(trend([1, null, null, null, 5, 6, 7], Array(7).fill(1), 1).direction, 'unknown');
+  assert.equal(trend(Array(7).fill(10), Array(7).fill(5), 2).direction, 'up');
+});
+
+test('reading Garmin\'s formats', () => {
+  assert.equal(utc('2026-12-23 07:10:00'), '2026-12-23T07:10:00.000Z');
+  assert.equal(utc('2026-12-23T07:10:00.0'), '2026-12-23T07:10:00.000Z');
+  assert.equal(utc(null), null);
+  const days = mapDays({ sleep: [{ calendarDate: '2026-01-01', sleepTimeSeconds: 0 }], hrv: [{ calendarDate: '2026-01-01', status: 'NONE' }] });
+  assert.equal(days.size, 0);
+});

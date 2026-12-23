@@ -72,6 +72,27 @@ function migrate(db) {
       COMMIT;
     `);
   }
+  // v3: optional health data from a watch. "sealed" is encrypted with a key kept outside the database (health/vault.js)
+  if (user_version < 3) {
+    db.exec(`
+      BEGIN;
+      CREATE TABLE health_sources (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, source TEXT NOT NULL, connected INTEGER NOT NULL,
+        sealed TEXT NOT NULL, categories TEXT NOT NULL, consent_at TEXT NOT NULL, key_expires TEXT,
+        device_synced_at TEXT, checked_at TEXT, fetched_at TEXT, filled_from TEXT, error TEXT
+      );
+      CREATE TABLE health_days (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, date TEXT NOT NULL, sealed TEXT NOT NULL, PRIMARY KEY (user_id, date)
+      );
+      CREATE TABLE health_activities (
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT NOT NULL, started_at TEXT NOT NULL, sealed TEXT NOT NULL, PRIMARY KEY (user_id, id)
+      );
+      CREATE TABLE health_log (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, at TEXT NOT NULL, action TEXT NOT NULL, result TEXT NOT NULL);
+      CREATE INDEX health_log_by_user ON health_log(user_id, at);
+      PRAGMA user_version = 3;
+      COMMIT;
+    `);
+  }
 }
 
 // ---------- users ----------
@@ -100,16 +121,24 @@ export function setPassword(db, userId, password) {
   db.prepare('UPDATE users SET salt = ?, hash = ? WHERE id = ?').run(salt, hashPassword(password, salt).toString('hex'), userId);
 }
 
-// One-time token for the page that sets a new password. Asking for a new one cancels the previous.
-export const RESET_TTL = 15 * 60;
+// One-time tokens for pages opened with a link: 'reset' sets a new password, 'health' connects a watch.
+// Asking for a new one cancels the previous.
+export const LINK_TTL = 15 * 60;
+export function createLinkToken(db, kind, userId) {
+  const token = newToken();
+  db.prepare('DELETE FROM oauth_tokens WHERE kind = ? AND user_id = ?').run(kind, userId);
+  db.prepare("INSERT INTO oauth_tokens (hash, kind, client_id, user_id, grant_id, scopes, expires_at) VALUES (?,?,?,?,?,'',?)")
+    .run(sha256(token), kind, `fitcoach-${kind}`, userId, randomUUID(), Math.floor(Date.now() / 1000) + LINK_TTL);
+  return token;
+}
+export function linkUser(db, kind, token) {
+  return typeof token === 'string' ? db.prepare(`SELECT u.id, u.username FROM oauth_tokens t JOIN users u ON u.id = t.user_id
+    WHERE t.hash = ? AND t.kind = ? AND t.expires_at > ?`).get(sha256(token), kind, Math.floor(Date.now() / 1000)) : undefined;
+}
 export function createResetToken(db, username) {
   const users = username ? db.prepare('SELECT id FROM users WHERE username = ?').all(username) : db.prepare('SELECT id FROM users').all();
   if (users.length !== 1) throw new Error(username ? `No user named "${username}"` : 'Say which user: there is not exactly one');
-  const token = newToken();
-  db.prepare("DELETE FROM oauth_tokens WHERE kind = 'reset' AND user_id = ?").run(users[0].id);
-  db.prepare("INSERT INTO oauth_tokens (hash, kind, client_id, user_id, grant_id, scopes, expires_at) VALUES (?,'reset','fitcoach-reset',?,?,'',?)")
-    .run(sha256(token), users[0].id, randomUUID(), Math.floor(Date.now() / 1000) + RESET_TTL);
-  return token;
+  return createLinkToken(db, 'reset', users[0].id);
 }
 
 // ---------- training data (every query is scoped to one user) ----------

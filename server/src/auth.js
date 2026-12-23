@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { rateLimit } from 'express-rate-limit';
 import { InvalidClientMetadataError, InvalidGrantError, InvalidScopeError, InvalidTargetError, InvalidTokenError }
   from '@modelcontextprotocol/sdk/server/auth/errors.js';
-import { checkPassword, newToken, setPassword, sha256 } from './db.js';
+import { checkPassword, linkUser, newToken, setPassword, sha256 } from './db.js';
 
 export const SCOPE = 'training';
 const CODE_TTL = 60;
@@ -127,10 +127,7 @@ export function createAuth(db, resourceUrl) {
     });
 
   // Sets a new password with a one-time link from `cli.js reset-link`, so a forgotten one is no dead end
-  const resetUser = (token) => {
-    const row = typeof token === 'string' && find('reset', token);
-    return row && db.prepare('SELECT id, username FROM users WHERE id = ?').get(row.user_id);
-  };
+  const resetUser = (token) => linkUser(db, 'reset', token);
   const expired = (res) => sendHtml(res.status(400), '<main><h1>FitCoach</h1><p>This link has expired or was already used. / Bu linkin süresi dolmuş ya da kullanılmış.</p></main>');
   router.get('/reset', limit(20), (req, res) => {
     const user = resetUser(req.query.token);
@@ -183,20 +180,21 @@ export function createAuth(db, resourceUrl) {
   };
 
   const cleanup = () => db.prepare('DELETE FROM oauth_tokens WHERE expires_at < ?').run(now());
-  return { provider, router, requireApp, cleanup };
+  return { provider, router, limit, requireApp, cleanup };
 }
 
-const escape = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const escape = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function sendHtml(res, body, formTarget = '') {
+export function sendHtml(res, body, { formTarget = '', lang = 'tr' } = {}) {
   res.set({
     'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
     'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${formTarget}; frame-ancestors 'none'; base-uri 'none'`
-  }).type('html').send(`<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FitCoach</title><style>
+  }).type('html').send(`<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FitCoach</title><style>
 :root{color-scheme:light dark}body{font:16px system-ui;display:grid;place-items:center;min-height:90vh;margin:0;padding:16px}
 form,main{width:100%;max-width:340px;display:grid;gap:14px}h1{margin:0;font-size:24px}p{margin:0;opacity:.8}
 label{display:grid;gap:6px;font-size:14px}input,button{font:inherit;padding:12px;border-radius:10px;border:1px solid #8886}
-label.check{grid-template-columns:auto 1fr;gap:10px;align-items:start}
+label.check{grid-template-columns:auto 1fr;gap:10px;align-items:start}label small{opacity:.75}
+fieldset{border:0;margin:0;padding:0;display:grid;gap:12px}legend{padding:0 0 10px;font-weight:600}a{color:inherit}
 button{background:#00695c;color:#fff;border:0;font-weight:600}.err{color:#d0452f;opacity:1}</style></head><body>
 ${body}</body></html>`);
 }
@@ -209,7 +207,7 @@ ${failed ? '<p class="err" role="alert">Kullanıcı adı veya şifre yanlış. /
 <input type="hidden" name="request" value="${id}">
 <label>Kullanıcı adı / Username<input name="username" autocomplete="username" autocapitalize="none" required autofocus></label>
 <label>Şifre / Password<input name="password" type="password" autocomplete="current-password" required></label>
-<button>Giriş yap ve izin ver / Sign in and allow</button></form>`, target.origin);
+<button>Giriş yap ve izin ver / Sign in and allow</button></form>`, { formTarget: target.origin });
 }
 
 function sendResetPage(res, token, username, problem) {

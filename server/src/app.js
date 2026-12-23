@@ -7,11 +7,14 @@ import { createAuth, SCOPE } from './auth.js';
 import { createMcpServer } from './mcp.js';
 import { createApi, cors } from './api.js';
 import { createNotifier } from './push.js';
+import { createHealth } from './health/health.js';
+import { createHealthPage } from './health/page.js';
 
 const ICON = fileURLToPath(new URL('../dist/icon.png', import.meta.url));
 
-export function createApp(db, publicUrl, { appOrigins = [], vapid, send } = {}) {
+export function createApp(db, publicUrl, { appOrigins = [], vapid, send, health: healthOptions } = {}) {
   const notifier = createNotifier(db, { vapid, contact: publicUrl, send });
+  const health = healthOptions && createHealth(db, healthOptions); // left out: no health data at all
   const issuerUrl = new URL(publicUrl);
   const resourceUrl = new URL('/mcp', issuerUrl);
   const auth = createAuth(db, resourceUrl);
@@ -31,7 +34,8 @@ export function createApp(db, publicUrl, { appOrigins = [], vapid, send } = {}) 
     res.type('png').set('Cache-Control', 'public, max-age=86400').sendFile(ICON));
   app.use('/api', cors(appOrigins));
   app.use(auth.router);
-  app.use('/api', auth.requireApp, createApi(db, notifier));
+  if (health) app.use(createHealthPage(db, health, auth.limit));
+  app.use('/api', auth.requireApp, createApi(db, notifier, health, publicUrl));
   // Some clients look for the metadata at the root instead of the /mcp-specific path
   app.get('/.well-known/oauth-protected-resource', (_req, res) => res.redirect(307, '/.well-known/oauth-protected-resource/mcp'));
   app.use(mcpAuthRouter({
@@ -44,7 +48,7 @@ export function createApp(db, publicUrl, { appOrigins = [], vapid, send } = {}) 
     resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceUrl)
   }));
   app.post('/mcp', express.json({ limit: '256kb' }), async (req, res) => {
-    const server = createMcpServer(db, req.auth.extra.userId, notifier.schedule, publicUrl);
+    const server = createMcpServer(db, req.auth.extra.userId, notifier.schedule, publicUrl, health);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => { transport.close(); server.close(); });
     await server.connect(transport);
@@ -56,5 +60,5 @@ export function createApp(db, publicUrl, { appOrigins = [], vapid, send } = {}) 
     if (!err.status || err.status >= 500) console.error(err);
     if (!res.headersSent) res.status(err.status || 500).json({ error: 'request_failed' });
   });
-  return { app, cleanup: auth.cleanup, notifier };
+  return { app, cleanup: () => { auth.cleanup(); health?.cleanup(); }, notifier, health };
 }

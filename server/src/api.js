@@ -1,7 +1,7 @@
 // JSON API for the FitCoach app: device sync and push subscriptions.
 import express from 'express';
 import { z } from 'zod';
-import { trainingStore } from './db.js';
+import { createLinkToken, trainingStore } from './db.js';
 import { isPushEndpoint } from './push.js';
 
 export const cors = (origins) => (req, res, next) => {
@@ -64,7 +64,7 @@ const subscription = z.object({
   endpoint: text(1000).refine(isPushEndpoint), keys: z.object({ p256dh: text(200).min(1), auth: text(100).min(1) }), lang: z.enum(['tr', 'en']).default('en')
 });
 
-export function createApi(db, notifier) {
+export function createApi(db, notifier, health, publicUrl) {
   const api = express.Router();
   api.use(express.json({ limit: '10mb' }));
   const parse = (schema, req) => {
@@ -106,6 +106,24 @@ export function createApi(db, notifier) {
     setTimeout(() => notifier.test(req.device.userId).catch((e) => console.error('push failed:', e.message)), 5000).unref();
     res.json({ ok: true });
   });
+  // Optional health data from a watch. The key itself is only ever entered on the server's own page.
+  if (health) {
+    api.get('/health', (req, res) => res.json(health.state(req.device.userId)));
+    api.post('/health/link', (req, res) => {
+      const url = new URL('/connect-health', publicUrl);
+      url.searchParams.set('token', createLinkToken(db, 'health', req.device.userId));
+      res.set('Cache-Control', 'no-store').json({ url: url.href });
+    });
+    api.post('/health/sync', (req, res) => {
+      if (health.state(req.device.userId).connected) health.sync(req.device.userId);
+      res.json(health.state(req.device.userId));
+    });
+    api.post('/health/disconnect', (req, res) => {
+      const { delete_data } = parse(z.object({ delete_data: z.boolean() }), req);
+      health.disconnect(req.device.userId, { deleteData: delete_data });
+      res.json(health.state(req.device.userId));
+    });
+  }
   api.post('/logout', (req, res) => { req.device.signOut(); res.json({ ok: true }); });
   api.use((_req, res) => res.status(404).json({ error: 'not_found' }));
   return api;

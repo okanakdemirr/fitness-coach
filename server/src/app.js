@@ -9,6 +9,7 @@ import { createApi, cors } from './api.js';
 import { createNotifier } from './push.js';
 import { createHealth } from './health/health.js';
 import { createHealthPage } from './health/page.js';
+import { createWatch } from './watch.js';
 
 const ICON = fileURLToPath(new URL('../dist/icon.png', import.meta.url));
 
@@ -35,7 +36,9 @@ export function createApp(db, publicUrl, { appOrigins = [], vapid, send, health:
   app.use('/api', cors(appOrigins));
   app.use(auth.router);
   if (health) app.use(createHealthPage(db, health, auth.limit));
-  app.use('/api', auth.requireApp, createApi(db, notifier, health, publicUrl));
+  const watch = createWatch(db, auth);
+  app.use('/watch', watch.router);
+  app.use('/api', auth.requireApp, watch.api, createApi(db, notifier, health, publicUrl));
   // Some clients look for the metadata at the root instead of the /mcp-specific path
   app.get('/.well-known/oauth-protected-resource', (_req, res) => res.redirect(307, '/.well-known/oauth-protected-resource/mcp'));
   app.use(mcpAuthRouter({

@@ -14,6 +14,7 @@ import { createMcpServer } from '../src/mcp.js';
 import { createGarmin } from '../src/garmin/client.js';
 import { mapDays, utc } from '../src/garmin/map.js';
 import { readSets } from '../src/garmin/fit.js';
+import { planFile } from '../src/garmin/plan.js';
 import { deflateRawSync } from 'node:zlib';
 import { addDays } from '../src/health/health.js';
 import { agreement, compare, median, performance, rankCorrelation, regularity, trend, usualRange } from '../src/health/analysis.js';
@@ -70,12 +71,12 @@ const answers = [
     duration: 3000, elapsedDuration: 3600, averageHR: 110, maxHR: 150, calories: 300, activityTrainingLoad: 60, differenceBodyBattery: -12, hrTimeInZone_1: 600, hrTimeInZone_2: 900, hrTimeInZone_3: 0, hrTimeInZone_4: 0, hrTimeInZone_5: 0 }] : [])],
   [/dailyHeartRate$/, (q) => ({ heartRateValueDescriptors: [{ index: 1, key: 'timestamp' }, { index: 0, key: 'heartrate' }],
     heartRateValues: [[60, at(q.get('date'), '10:00')], [80, at(q.get('date'), '10:02')], [null, at(q.get('date'), '10:04')], [100, at(q.get('date'), '11:30')]] })],
-  [/activity\/987\/workouts$/, () => [{ workoutName: 'Full Body', steps: [
+  [/activity\/987\/workouts$/, () => garmin.file ? [] : [{ workoutName: 'Full Body', steps: [
     { stepIndex: 0, intensity: 'WARMUP', durationType: 'TIME' },
     { stepIndex: 1, intensity: 'ACTIVE', durationType: 'REPS', exerciseCategory: 'BENCH_PRESS', exerciseName: 'INCLINE_DUMBBELL_BENCH_PRESS' }, { stepIndex: 2, intensity: 'REST', durationType: 'TIME' },
     { stepIndex: 3, durationType: 'REPEAT_UNTIL_STEPS_CMPLT', durationValue: 1, targetValue: 2 },
     { stepIndex: 4, intensity: 'ACTIVE', durationType: 'REPS', exerciseCategory: 'CARRY', exerciseName: 'FARMERS_CARRY', notes: 'Suitcase walk, slow' }] }]],
-  [/files\/activity\/987$/, () => zip('987_ACTIVITY.fit', fitFile([[null, 0, null, null, 300], [0, 1, 10, 22.5, 40], [0, 1, null, null, 40], [3, 4, 12, null, 30], [21, null, 8, null, 30]]))],
+  [/files\/activity\/987$/, () => zip('987_ACTIVITY.fit', garmin.file ?? fitFile([[null, 0, null, null, 300], [0, 1, 10, 22.5, 40], [0, 1, null, null, 40], [3, 4, 12, null, 30], [21, null, 8, null, 30]]))],
   [/heartRateZones\/v2$/, () => [{ sport: 'DEFAULT', zone1Floor: 95, zone2Floor: 114, zone3Floor: 133, zone4Floor: 152, zone5Floor: 171 }]]
 ];
 const jwt = () => `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 86400 })).toString('base64url')}.secret-token-${++garmin.tokens}`;
@@ -444,6 +445,29 @@ test('a workout recorded only on the watch is added once, with the sets as they 
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
   garmin.fail = { 'download-service': 503 };
   assert.match((await call('add_watch_workout', { activity_id: '987' })).error, /cannot be reached/);
+});
+
+test('a workout started from the FitCoach app on the watch comes back under its own names', async () => {
+  const id = users.ana;
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+  const store = trainingStore(db, id);
+  const e = (name, sets) => ({ name, type: 'reps', uses_weight: true, sets, reps_min: 8, reps_max: 10, rest_seconds: 60 });
+  store.saveWorkout({ name: 'From FitCoach', weekdays: [], exercises: [{ name: 'Isınma', type: 'timed', sets: 1, duration_seconds: 300 }, e('Rope Triceps Pushdown', 2), e('Özel hareket', 1), { name: 'Eğimli yürüyüş', type: 'timed', sets: 1, duration_seconds: 600 }] });
+  // The watch writes the workout it followed and the sets into one file; steps 0, 1, 4 and 6 are exercises
+  const plan = planFile(store.getWorkout('From FitCoach')), sets = fitFile([[null, 0, null, null, 300], [30, 1, 10, 20, 40], [30, 1, 9, 20, 40], [65534, 4, 12, null, 30], [32, 6, null, null, 600]]);
+  const body = Buffer.concat([plan.subarray(14, -2), sets.subarray(14, -2)]), head = Buffer.from(plan.subarray(0, 14));
+  head.writeUInt32LE(body.length, 4);
+  garmin.file = Buffer.concat([head, body, Buffer.alloc(2)]);
+  try {
+    await connect();
+    const { call } = await assistant();
+    const shown = await call('add_watch_workout', { activity_id: '987' });
+    assert.deepEqual([shown.fitcoach_plan, shown.not_in_plan, shown.skipped, shown.plan_differences], ['From FitCoach', [], [], []]);
+    assert.deepEqual(shown.exercises.map((x) => [x.name, x.logged]), [
+      ['Isınma', [{ set: 1, duration_seconds: 300 }]], ['Rope Triceps Pushdown', [{ set: 1, weight_kg: 20, reps: 10 }, { set: 2, weight_kg: 20, reps: 9 }]],
+      ['Özel hareket', [{ set: 1, reps: 12 }]], ['Eğimli yürüyüş', [{ set: 1, duration_seconds: 600 }]]
+    ]);
+  } finally { garmin.file = null; }
 });
 
 test('reading activity files: single sets, rests left out, damaged files refused', () => {

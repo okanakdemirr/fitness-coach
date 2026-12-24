@@ -32,8 +32,10 @@ export function exerciseOf({ category, step }, steps, summary) {
   const label = CATEGORIES[category];
   const key = label?.toUpperCase().replaceAll(' ', '_');
   const planned = steps.find((s) => s.stepIndex === step);
+  // The watch guesses an exercise from the movement, also while the plan is at its warm-up
+  if (planned?.intensity === 'WARMUP' && !planned.exerciseCategory) return WARM_UP;
   if (planned?.exerciseCategory && (!key || planned.exerciseCategory === key)) return { ...known(planned.exerciseCategory, planned.exerciseName), note: planned.notes ?? '' };
-  if (key === 'WARM_UP' || (!key && planned?.intensity === 'WARMUP')) return WARM_UP;
+  if (key === 'WARM_UP') return WARM_UP;
   if (!key) return { name: planned?.name?.trim() || null, also: [], note: planned?.notes ?? '' };
   const same = summary.filter((s) => s.category === key && s.subCategory);
   return same.length === 1 ? known(key, same[0].subCategory) : known(key);

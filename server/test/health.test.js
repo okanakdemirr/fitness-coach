@@ -53,6 +53,8 @@ function zip(name, content) {
 
 // ---------- fake Garmin ----------
 const garmin = { requests: [], fail: {}, synced: '', tokens: 0, accounts: { [KEY]: 111, [OTHER_KEY]: 222 }, skip: new Set(), hold: null };
+// As on a real watch: the warm-up is taken for push-ups, and a short set without a step follows the last one
+garmin.sets = [[22, 0, 8, 60, 300], [0, 1, 10, 22.5, 40], [0, 1, null, null, 40], [3, 4, 12, null, 30], [21, null, 8, null, 30], [65534, null, null, null, 9]];
 const between = (from, to) => Array.from({ length: (Date.parse(to) - Date.parse(from)) / 864e5 + 1 }, (_, i) => addDays(from, i)).filter((d) => d <= TODAY && !garmin.skip.has(d));
 const answers = [
   [/usersummary\/daily$/, (q) => ({ userProfileId: garmin.account, lastSyncTimestampGMT: garmin.synced, calendarDate: q.get('calendarDate') })],
@@ -76,7 +78,7 @@ const answers = [
     { stepIndex: 1, intensity: 'ACTIVE', durationType: 'REPS', exerciseCategory: 'BENCH_PRESS', exerciseName: 'INCLINE_DUMBBELL_BENCH_PRESS' }, { stepIndex: 2, intensity: 'REST', durationType: 'TIME' },
     { stepIndex: 3, durationType: 'REPEAT_UNTIL_STEPS_CMPLT', durationValue: 1, targetValue: 2 },
     { stepIndex: 4, intensity: 'ACTIVE', durationType: 'REPS', exerciseCategory: 'CARRY', exerciseName: 'FARMERS_CARRY', notes: 'Suitcase walk, slow' }] }]],
-  [/files\/activity\/987$/, () => zip('987_ACTIVITY.fit', garmin.file ?? fitFile([[null, 0, null, null, 300], [0, 1, 10, 22.5, 40], [0, 1, null, null, 40], [3, 4, 12, null, 30], [21, null, 8, null, 30]]))],
+  [/files\/activity\/987$/, () => zip('987_ACTIVITY.fit', garmin.file ?? fitFile(garmin.sets))],
   [/heartRateZones\/v2$/, () => [{ sport: 'DEFAULT', zone1Floor: 95, zone2Floor: 114, zone3Floor: 133, zone4Floor: 152, zone5Floor: 171 }]]
 ];
 const jwt = () => `h.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 86400 })).toString('base64url')}.secret-token-${++garmin.tokens}`;

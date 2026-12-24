@@ -6,6 +6,8 @@ import { trainingStore } from '../db.js';
 
 const plain = (s) => (s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const sessionId = (a) => `watch-${a.id}`;
+// After the last step of a plan the watch opens one more set, which ends when the activity is stopped
+const leftover = (set, plan) => plan && !set.exercise.name && !set.reps && !set.weight_kg && !(set.seconds >= 30);
 const failure = (message, more) => Object.assign(new Error(message), { status: 409, readable: true, ...more });
 
 // The FitCoach workout that ran at the same time
@@ -48,6 +50,7 @@ export function createImporter(watch, store) {
     const active = store.activeSession();
     if (active && Date.parse(active.started_at) < Date.parse(a.started_at) + a.elapsed_s * 1000) throw failure(`"${active.name}" is still in progress in FitCoach. Finish it first.`, { later: true });
     const recorded = await watch.workout(id, localDate(a.started_at));
+    recorded.sets = recorded.sets.filter((s) => !leftover(s, recorded.plan));
     if (!recorded.sets.length) throw failure('The watch recorded no sets in this activity.');
 
     const name = recorded.plan?.name || a.name || 'Workout';

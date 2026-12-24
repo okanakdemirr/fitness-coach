@@ -89,6 +89,7 @@ server/
   src/backup.js             # Nightly database copy (fitcoach-backup.timer)
   test/                     # node --test
 watch/                      # Garmin watch app (Monkey C, Connect IQ)
+watchface/                  # Garmin watch face: time, health values, next workout, weekly goal
 ```
 
 ## Architecture
@@ -116,6 +117,9 @@ monkeyc -f watch/monkey.jungle -d venu441mm -y ~/.config/fitcoach/watch-signing-
 ```
 
 Copy `FitCoach.prg` to `GARMIN/Apps` on the watch over USB (MTP). Debug builds use `http://localhost:5196`; the simulator needs "Use Device HTTPS Requirements" off, and it refuses strength workouts although real watches accept them.
+
+### Watch face
+`watchface/` is a separate Connect IQ app and never uses the network. The watch app asks for `/watch/plans` when it opens and every half hour in the background, and publishes its `face` text (`faceText` in `watch.js`) as a private complication, which only apps signed with the same key can read. The text holds dates, so the face moves on to the next day or week by itself. Holding the workout strip opens the watch app; watch faces get no short taps. Build it like the watch app with `-f watchface/monkey.jungle`. After a change to the always-on view, run the simulator's Screen Heat Map: lines must move by more than their width every minute.
 
 ### Updates
 The opening screen (inline in `index.html`) looks for a new service worker before the app is shown, reloads once if there is one, and opens anyway when offline or slow. After that the page never reloads by itself: `main.js` offers a found update with a toast, and not during a workout.

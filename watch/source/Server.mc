@@ -3,12 +3,12 @@ import Toybox.Communications;
 import Toybox.Lang;
 import Toybox.PersistedContent;
 
-(:release) const SERVER = "https://fitcoach.tail08d4b8.ts.net/watch";
-(:debug) const SERVER = "http://localhost:5196/watch";
+(:release, :background) const SERVER = "https://fitcoach.tail08d4b8.ts.net/watch";
+(:debug, :background) const SERVER = "http://localhost:5196/watch";
 
 typedef Answer as Method(code as Number, data as Dictionary or String or PersistedContent.Iterator or Null) as Void;
 
-module Server {
+(:background) module Server {
     function token() as String or Null { return Application.Storage.getValue("token") as String or Null; }
     function setToken(token as String or Null) as Void {
         if (token == null) { Application.Storage.deleteValue("token"); } else { Application.Storage.setValue("token", token); }

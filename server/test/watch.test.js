@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { createUser, localTime, openDb, trainingStore } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { readActivity } from '../src/garmin/fit.js';
+import { faceText } from '../src/watch.js';
 import { planFile } from '../src/garmin/plan.js';
 import { crc } from '../src/garmin/workoutFile.js';
 
@@ -84,4 +85,22 @@ test('the workout file keeps every name, set count and note, also of exercises G
   ]);
   const weight = Buffer.alloc(2); weight.writeUInt16LE(4250);
   assert.ok(file.includes(weight)); // the weight of last time
+});
+
+test('the watch face gets the weekly goal and the dates of the workouts to come', () => {
+  const store = trainingStore(db, createUser(db, 'cem', 'cem-password'));
+  const at = (date, weekday) => faceText({ ...store, today: () => ({ date, weekday }) }).split('\n');
+  assert.deepEqual(at('2026-12-24', 'thursday'), ['0/4', '2026-12-21']);
+
+  for (const [name, weekdays] of [['Full\nBody A', ['friday']], ['Full Body B', ['tuesday', 'thursday']]]) store.saveWorkout({ name, weekdays, exercises: [reps('Squat', 3, 5, 5)] });
+  store.saveWorkout({ name: 'Empty', weekdays: ['friday'], exercises: [] });
+  store.saveRecord('settings', { weeklyGoal: 2 });
+  const add = (id, date, workout) => store.addFinished({ id, name: 'x', date, started_at: `${date}T10:00:00.000Z`, ended_at: `${date}T11:00:00.000Z`, workout_id: workout, exercises: [] });
+  add('00000000-0000-4000-8000-000000000001', '2026-12-20');
+  add('00000000-0000-4000-8000-000000000002', '2026-12-21');
+  assert.deepEqual(at('2026-12-24', 'thursday'), ['1/2', '2026-12-21', '2026-12-24 Full Body B', '2026-12-25 Full Body A', '2026-12-29 Full Body B', '2026-12-31 Full Body B']);
+  add('00000000-0000-4000-8000-000000000003', '2026-12-24', store.getWorkout('Full Body B').id);
+  assert.deepEqual(at('2026-12-24', 'thursday').slice(0, 3), ['2/2', '2026-12-21', '2026-12-25 Full Body A']);
+  assert.deepEqual(at('2026-12-27', 'sunday').slice(0, 2), ['2/2', '2026-12-21']);
+  assert.deepEqual(at('2026-12-28', 'monday').slice(0, 3), ['0/2', '2026-12-28', '2026-12-29 Full Body B']);
 });

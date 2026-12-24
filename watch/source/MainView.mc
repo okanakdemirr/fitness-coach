@@ -78,6 +78,7 @@ class MainView extends WatchUi.View {
 
     function onPlans(code as Number, data as Dictionary or String or PersistedContent.Iterator or Null) as Void {
         _busy = false;
+        Face.publish(code, data);
         if (code == 401) { // unlinked in FitCoach
             Server.setToken(null);
             load();

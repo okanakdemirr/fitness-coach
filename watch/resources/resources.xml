@@ -1,4 +1,6 @@
 <resources>
-  <strings><string id="AppName">FitCoach</string></strings>
-  <drawables><bitmap id="LauncherIcon" filename="icon.png"/></drawables>
+  <strings><string id="AppName">FitCoach</string><string id="Face">FitCoach plan</string></strings>
+  <drawables><bitmap id="LauncherIcon" filename="icon.png"/><bitmap id="FaceIcon" filename="icon.png"/></drawables>
+  <!-- What the FitCoach watch face shows. Private: only for apps signed with the same key -->
+  <complications><complication id="0" access="private" longLabel="@Strings.Face" icon="@Drawables.FaceIcon"/></complications>
 </resources>

@@ -21,6 +21,22 @@ export function duePlans(store) {
   }).sort((a, b) => a.next - b.next).map((x) => x.plan);
 }
 
+// For the watch face, one line each: "done/goal" of this week, its Monday, then "date name" of the workouts to come.
+// The dates let the face move on to the next day or week without asking again.
+export function faceText(store) {
+  const { date, weekday } = store.today();
+  const today = DAYS.indexOf(weekday);
+  const day = (n) => new Date(Date.parse(date) + n * 864e5).toISOString().slice(0, 10);
+  const history = store.history(50);
+  const done = new Set(history.filter((s) => s.date === date).map((s) => s.workout_id));
+  const plans = store.listWorkouts().filter((w) => w.exercises.length);
+  const next = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((n) => plans
+    .filter((w) => w.weekdays?.includes(DAYS[(today + n) % 7]) && !(n === 0 && done.has(w.id)))
+    .map((w) => `${day(n)} ${w.name.replace(/\s+/g, ' ').slice(0, 40)}`));
+  const count = history.filter((s) => s.date >= day(-today)).length;
+  return [`${count}/${store.getRecord('settings')?.weeklyGoal ?? 4}`, day(-today), ...next.slice(0, 7)].join('\n');
+}
+
 export function createWatch(db, auth) {
   const waiting = new Map(); // code -> { key, expires, token }: watches that show a code
   const tidy = () => { for (const [code, w] of waiting) if (w.expires < Date.now()) waiting.delete(code); };
@@ -48,7 +64,7 @@ export function createWatch(db, auth) {
     res.json({ linked: true, token: auth.issueWatch(w.userId) });
   });
   const store = (req) => trainingStore(db, req.device.userId);
-  router.get('/plans', auth.requireWatch, (req, res) => res.json({ plans: duePlans(store(req)).slice(0, 20) }));
+  router.get('/plans', auth.requireWatch, (req, res) => res.json({ plans: duePlans(store(req)).slice(0, 20), face: faceText(store(req)) }));
   router.get('/plan.fit', auth.requireWatch, (req, res) => {
     const plan = store(req).listWorkouts().find((w) => w.id === req.query.id && w.exercises.length);
     if (!plan) return res.status(404).json({ error: 'not_found' });

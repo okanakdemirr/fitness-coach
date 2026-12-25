@@ -15,7 +15,9 @@ Train with the app on your phone, from a chat, or from your watch. Everything en
 
 The app also works on its own: offline, without a server, with your data on your device.
 
-<!-- TODO: screenshot or recording of the workout card inside ChatGPT or Claude (docs/images/chat.png) -->
+<p>
+  <img src="docs/images/chat.png" width="70%" alt="The workout card inside a ChatGPT conversation">
+</p>
 
 ## How it fits together
 

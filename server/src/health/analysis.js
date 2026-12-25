@@ -37,6 +37,32 @@ export function agreement(signals) {
   return { result: strained.size >= 2 ? 'several_signs' : known.size < 2 ? 'not_enough_data' : strained.size ? 'one_sign' : 'as_usual', signs_of_strain: [...strained], signals_known: known.size };
 }
 
+// The heart rate of the same timed work over time, such as the walk after a workout; the one done last comes first.
+// Speed and incline are not recorded, only written in the plan's note, so other numbers there start a new group.
+// efforts: [{ date, exercise, minutes, avg_bpm }], oldest first
+const MIN_TIMES = 6;
+export function sameEffort(efforts, sessions, limit = 10) {
+  const noteOf = ({ date, exercise }) => sessions.find((s) => s.date === date && s.exercises.some((e) => e.name === exercise))?.exercises.find((e) => e.name === exercise).note ?? '';
+  const groups = new Map();
+  for (const e of efforts) {
+    const note = noteOf(e);
+    const key = [e.exercise, e.minutes, ...(note.match(/\d+(?:[.,]\d+)?/g) ?? [])].join('|');
+    const g = groups.get(key) ?? { exercise: e.exercise, minutes: e.minutes, list: [] };
+    g.note = note;
+    g.list.push({ date: e.date, avg_bpm: e.avg_bpm });
+    groups.set(key, g);
+  }
+  return [...groups.values()].sort((a, b) => b.list.at(-1).date.localeCompare(a.list.at(-1).date)).map(({ exercise, minutes, note, list }) => {
+    const bpm = list.map((e) => e.avg_bpm);
+    const change = list.length >= MIN_TIMES ? median(bpm.slice(-3)) - median(bpm.slice(0, 3)) : null;
+    return {
+      exercise, minutes, plan_note: note || null, times: list.length, heart_rate: list.slice(-limit), change_bpm: change,
+      direction: change === null ? 'unknown' : Math.abs(change) < 4 ? 'steady' : change < 0 ? 'lower_heart_rate' : 'higher_heart_rate', ...(change === null && { reason: `needs ${MIN_TIMES} times` })
+    };
+  });
+}
+export const effortsOf = (days) => [...days].flatMap(([date, d]) => (d.efforts ?? []).map((e) => ({ date, ...e })));
+
 // How much a time of day moves from night to night, in minutes around its median. Times are minutes after
 // noon, so 23:30 and 00:30 are an hour apart. null with fewer than 7 nights.
 export function regularity(minutes) {

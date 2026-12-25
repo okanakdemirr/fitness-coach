@@ -5,9 +5,10 @@ let gradientId = 0;
 
 /**
  * Line/area chart. points: [{ label, value }] oldest → newest.
+ * minRange keeps small differences small instead of filling the height.
  * Returns an HTML string; sized by its container width.
  */
-export function lineChart(points, { height = 140, unit = '', decimals = 1 } = {}) {
+export function lineChart(points, { height = 140, unit = '', decimals = 1, minRange = 0 } = {}) {
   if (points.length < 2) return '';
   const W = 320;
   const H = height;
@@ -18,6 +19,9 @@ export function lineChart(points, { height = 140, unit = '', decimals = 1 } = {}
   let min = Math.min(...values);
   let max = Math.max(...values);
   if (min === max) { min -= 1; max += 1; }
+  const short = Math.max(0, minRange - (max - min));
+  min -= short / 2;
+  max += short / 2;
   const range = max - min;
   // Breathing room above/below the line
   min -= range * 0.12;

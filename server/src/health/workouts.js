@@ -82,6 +82,7 @@ export function createImporter(watch, store) {
     const plan = store.listWorkouts().find((w) => plain(w.name) === plain(name));
     const exercises = [];
     const own = []; // exercises the plan does not have
+    const times = []; // when timed sets ended, to find the heart rate during them
     for (const set of recorded.sets) {
       const planned = plan && match(set.exercise, plan.exercises);
       const title = planned?.name ?? set.exercise.name ?? 'Unknown exercise';
@@ -94,7 +95,9 @@ export function createImporter(watch, store) {
       }
       e.done++;
       if (e.type === 'timed') {
-        if (set.seconds) e.logged.push({ set: e.done, duration_seconds: set.seconds });
+        if (!set.seconds) continue;
+        e.logged.push({ set: e.done, duration_seconds: set.seconds });
+        if (set.started_at) times.push({ exercise: title, set: e.done, seconds: set.seconds, at: Date.parse(set.started_at) + set.seconds * 1000 });
       } else if (set.reps) {
         if (set.weight_kg && !planned) e.uses_weight = true;
         e.logged.push({ set: e.done, ...(set.weight_kg && { weight_kg: set.weight_kg }), reps: set.reps });
@@ -117,6 +120,7 @@ export function createImporter(watch, store) {
       return !planned ? [`${p.exercise.name}: only in the plan on the watch`] : planned.sets !== p.sets ? [`${planned.name}: ${p.sets} sets on the watch, ${planned.sets} in FitCoach`] : [];
     });
     return {
+      times,
       session: {
         id: sessionId(a), name: plan?.name ?? name, date: localDate(a.started_at), started_at: a.started_at,
         ended_at: new Date(Date.parse(a.started_at) + a.elapsed_s * 1000).toISOString(), ...(plan && { workout_id: plan.id }),
@@ -130,7 +134,7 @@ export function createImporter(watch, store) {
 
   async function add(id, told) {
     const found = await read(id, told);
-    store.addFinished(found.session);
+    store.addFinished(found.session, found.times);
     return found;
   }
 
@@ -187,7 +191,7 @@ export function createAutoImport(db, health, notifier) {
       const sets = found.session.exercises.reduce((n, e) => n + e.logged.length, 0);
       if (!found.report.fitcoach_plan || !sets) { settled.add(key); continue; }
       if (!health.reader(userId) || !waiting().some((a) => a.id === id)) continue; // changed while the file was read
-      store.addFinished(found.session);
+      store.addFinished(found.session, found.times);
       notifier.added(userId, found.session.name, sets, found.report.sets_without_reps);
     }
   };

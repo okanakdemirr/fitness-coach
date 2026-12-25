@@ -16,9 +16,14 @@ import { settingsPage } from './pages/settings.js';
 import { weightPage } from './pages/weight.js';
 import { initFloatingTimer } from './floatingTimer.js';
 import { store } from './store.js';
+import { initDemo } from './demo.js';
+import { isDemo } from './storage.js';
 import { initSync } from './sync.js';
 import { refreshPush } from './push.js';
 import { showToast } from './utils.js';
+
+// Before anything reads data
+initDemo();
 
 // Apply saved theme
 try {
@@ -87,7 +92,7 @@ let deferredPrompt = null;
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   deferredPrompt = e;
-  if (!localStorage.getItem('fitcoach_install_dismissed')) showInstallBanner();
+  if (!isDemo && !localStorage.getItem('fitcoach_install_dismissed')) showInstallBanner();
 });
 
 // Detect iOS Safari (no beforeinstallprompt support)
@@ -96,7 +101,7 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
 const isStandalone = window.matchMedia('(display-mode: standalone)').matches ||
   window.navigator.standalone === true;
 
-if (isIOS && !isStandalone && !localStorage.getItem('fitcoach_install_dismissed')) {
+if (isIOS && !isStandalone && !isDemo && !localStorage.getItem('fitcoach_install_dismissed')) {
   setTimeout(showIOSInstallBanner, 2500);
 }
 

@@ -17,7 +17,8 @@
     // Apply the saved theme before first paint to avoid a dark/light flash
     (function () {
       try {
-        var s = JSON.parse(localStorage.getItem('fitcoach_settings') || '{}');
+        var demo = new URLSearchParams(location.search).has('demo'); // see src/storage.js
+        var s = JSON.parse((demo ? sessionStorage : localStorage).getItem('fitcoach_settings') || '{}');
         var t = s.theme || 'dark';
         if (t === 'system') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
         document.documentElement.setAttribute('data-theme', t);

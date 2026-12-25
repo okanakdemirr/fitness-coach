@@ -1,5 +1,6 @@
 // Global timer module — singleton state accessible from any page
 import { sounds, vibrate, requestWakeLock, releaseWakeLock, showToast } from './utils.js';
+import { storage } from './storage.js';
 
 const PERSIST_KEY = 'fitcoach_timer';
 
@@ -48,10 +49,10 @@ function snapshot() {
 function persist() {
   try {
     if (!isRunning && !isPaused) {
-      localStorage.removeItem(PERSIST_KEY);
+      storage().removeItem(PERSIST_KEY);
       return;
     }
-    localStorage.setItem(PERSIST_KEY, JSON.stringify({
+    storage().setItem(PERSIST_KEY, JSON.stringify({
       timeLeft, totalTime, isRunning, isPaused, timerMode, timerLabel,
       intervalConfig, intervalState,
       refTime: _tickRefTime, refTimeLeft: _tickRefTimeLeft
@@ -294,7 +295,7 @@ export const globalTimer = {
 // Restore a timer that was running when the app was closed
 (function restore() {
   try {
-    const saved = JSON.parse(localStorage.getItem(PERSIST_KEY) || 'null');
+    const saved = JSON.parse(storage().getItem(PERSIST_KEY) || 'null');
     if (!saved) return;
     timerMode = saved.timerMode;
     timerLabel = saved.timerLabel;
@@ -308,7 +309,7 @@ export const globalTimer = {
       return;
     }
     if (!saved.isRunning || !saved.refTime) {
-      localStorage.removeItem(PERSIST_KEY);
+      storage().removeItem(PERSIST_KEY);
       return;
     }
 
@@ -321,7 +322,7 @@ export const globalTimer = {
       timerLabel = '';
       timeLeft = 0;
       totalTime = 0;
-      localStorage.removeItem(PERSIST_KEY);
+      storage().removeItem(PERSIST_KEY);
       return;
     }
 
@@ -333,7 +334,7 @@ export const globalTimer = {
     }
     persist();
   } catch {
-    localStorage.removeItem(PERSIST_KEY);
+    storage().removeItem(PERSIST_KEY);
   }
 })();
 

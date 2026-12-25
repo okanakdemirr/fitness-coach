@@ -38,6 +38,7 @@
   --radius-lg: 18px;
   --nav-height: 62px;
   --header-height: 52px;
+  --demo-bar: 0px;
   --transition: 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   color-scheme: dark;
@@ -144,7 +145,7 @@ a {
 
 #app-header {
   position:absolute;
-  top:env(safe-area-inset-top, 0px);
+  top:calc(env(safe-area-inset-top, 0px) + var(--demo-bar));
   right:max(calc(8px + env(safe-area-inset-right, 0px)), calc(50% - 312px));
   z-index:10;
   display:flex;
@@ -160,6 +161,34 @@ body::before {
   z-index: 90;
   height: env(safe-area-inset-top, 0px);
   background: var(--bg-primary);
+}
+
+/* Stays in view for as long as the demo is open */
+.demo {
+  --demo-bar: 40px;
+}
+
+#demo-bar {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  left: 0;
+  right: 0;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--demo-bar);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+#demo-bar button {
+  height: 100%;
+  padding: 0 8px;
+  color: var(--accent-ink);
+  font-weight: 700;
 }
 
 .in-workout #app-header,
@@ -186,7 +215,7 @@ body::before {
 
 #page-content {
   flex: 1;
-  padding: calc(2px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 24px) calc(16px + env(safe-area-inset-left, 0px));
+  padding: calc(2px + env(safe-area-inset-top, 0px) + var(--demo-bar)) calc(16px + env(safe-area-inset-right, 0px)) calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 24px) calc(16px + env(safe-area-inset-left, 0px));
   max-width: 640px;
   width: 100%;
   margin: 0 auto;

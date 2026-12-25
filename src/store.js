@@ -1,4 +1,5 @@
 // Simple localStorage wrapper with JSON serialization
+import { storage } from './storage.js';
 
 const PREFIX = 'fitcoach_';
 
@@ -33,7 +34,7 @@ export const store = {
 
   get(key, defaultValue = null) {
     try {
-      const raw = localStorage.getItem(PREFIX + key);
+      const raw = storage().getItem(PREFIX + key);
       return raw !== null ? JSON.parse(raw) : defaultValue;
     } catch {
       return defaultValue;
@@ -42,7 +43,7 @@ export const store = {
 
   set(key, value) {
     try {
-      localStorage.setItem(PREFIX + key, JSON.stringify(value));
+      storage().setItem(PREFIX + key, JSON.stringify(value));
       listeners.forEach(fn => fn(key));
       return true;
     } catch (e) {
@@ -52,7 +53,7 @@ export const store = {
   },
 
   remove(key) {
-    localStorage.removeItem(PREFIX + key);
+    storage().removeItem(PREFIX + key);
     listeners.forEach(fn => fn(key));
   },
 

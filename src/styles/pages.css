@@ -522,6 +522,26 @@
   color: var(--text-secondary);
 }
 
+.weight-suggestion {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.weight-suggestion strong {
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.exercise-block .weight-suggestion {
+  padding: 0 16px 10px;
+}
+
+.plan-exercises .weight-suggestion {
+  margin-top: 6px;
+}
+
 .plan-note {
   display: -webkit-box;
   width: 100%;

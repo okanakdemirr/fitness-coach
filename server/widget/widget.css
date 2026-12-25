@@ -11,5 +11,6 @@ button{font:inherit;font-weight:600;min-height:44px;border:0;border-radius:10px;
 button.ghost{background:var(--soft);color:inherit}.check{padding:0}button:disabled{opacity:.5}
 .set.timed,.set.bodyweight{grid-template-columns:20px 1fr 44px}.clock{font-variant-numeric:tabular-nums}
 .timer{position:sticky;top:0;background:var(--fill);color:var(--on);border-radius:10px;padding:10px 14px;font-weight:700;font-variant-numeric:tabular-nums}
+.next{font-size:13px;font-weight:600}
 .note{margin:0;font-size:14px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
 .err{color:#d0452f}

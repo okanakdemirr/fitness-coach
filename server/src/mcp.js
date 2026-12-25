@@ -68,13 +68,15 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl, health) 
     // A session's own notes are what the user wrote about it; the advice belongs to the plan
     const planNotes = (session ? store.listWorkouts().find((w) => w.id === session.workout_id) : workout)?.notes;
     const last = store.lastSets(current.exercises.map((e) => e.name));
+    const next = store.nextWeights(current);
     return {
       status: session ? 'active' : 'planned', ...today, name: current.name, notes: planNotes, started_at: session?.started_at,
       rest_remaining: Math.max(0, Math.round(((session?.rest_ends_at ?? 0) - Date.now()) / 1000)),
       timers: current.exercises.flatMap((e) => (e.timers ?? []).map((x) => ({
         exercise: e.name, set: x.set, running: Boolean(x.ends_at), left: x.ends_at ? Math.max(0, (x.ends_at - Date.now()) / 1000) : x.left ?? 0
       }))),
-      exercises: current.exercises.map(({ timers, ...e }) => ({ ...normalize(e), logged: e.logged ?? [], last: last[e.name.toLowerCase()] ?? [] }))
+      exercises: current.exercises.map(({ timers, ...e }) => ({ ...normalize(e), logged: e.logged ?? [], last: last[e.name.toLowerCase()] ?? [],
+        ...(next[e.name.toLowerCase()] && { suggested: next[e.name.toLowerCase()] }) }))
     };
   };
   // Plans repeat weekly on their weekdays; next_date is today unless the plan was already done today
@@ -111,7 +113,8 @@ export function createMcpServer(db, userId, onSessionChange, publicUrl, health) 
 
   server.registerTool('show_workout', {
     title: 'Show workout',
-    description: 'Show an interactive card with the active workout, otherwise the named workout, otherwise the one scheduled today. Does not start it.',
+    description: 'Show an interactive card with the active workout, otherwise the named workout, otherwise the one scheduled today. Does not start it. '
+      + 'An exercise has `suggested` when every set reached the top of its rep range, with the next weight to try. It knows nothing about pain: check the coach notes and ask how the user felt before recommending it. Without it, advise staying at the last weight.',
     inputSchema: { workout_name: name.optional() }, annotations: annotations(true), _meta: widgetMeta
   }, async ({ workout_name }) => {
     const workout = pick(workout_name);

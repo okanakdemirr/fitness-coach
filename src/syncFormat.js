@@ -1,6 +1,7 @@
 // Pure conversions between this app's records and the server's, plus the merge
 // used when two devices changed the same workout. The server stores kilograms.
 import { exercises as builtIn } from './data/exercises.js';
+import { LEGS } from '../server/src/progression.js';
 
 const LBS_PER_KG = 2.20462;
 const round = (n, d) => Math.round(n * 10 ** d) / 10 ** d;
@@ -23,7 +24,7 @@ export function pickPlan(e = {}) {
 const KEYWORDS = [
   ['cardio', /\b(run|walk|bike|cycl|row(ing)? machine|elliptical|stair|warm.?up|cardio|treadmill)|[ıi]s[ıi]n|yürü|koş|bisiklet/],
   ['core', /plank|dead bug|pallof|crunch|sit.?up|ab |abs|russian twist|leg raise|bird dog|karın/],
-  ['legs', /leg|squat|lunge|calf|glute|hip|deadlift|hamstring|quad|bacak|kalça/],
+  ['legs', LEGS],
   ['shoulders', /shoulder|lateral raise|front raise|overhead|reverse (pec|fly)|rear delt|face pull|omuz/],
   ['arms', /curl|tricep|bicep|pushdown|skull|kol\b/],
   ['back', /row|pull.?down|pull.?up|chin.?up|lat |back|sırt/],

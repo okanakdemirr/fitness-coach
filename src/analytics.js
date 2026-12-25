@@ -1,5 +1,6 @@
 // Derived workout statistics shared across pages
 import { toDateStr, todayStr, addDays, startOfWeek, parseDateStr } from './utils.js';
+import { nextWeight } from '../server/src/progression.js';
 
 export function completedSets(exercise) {
   return (exercise.sets || []).filter(s => s.completed);
@@ -128,6 +129,21 @@ export function getLastPerformance(workouts, name) {
     }
   }
   return null;
+}
+
+// The next weight to try for a planned exercise, or null to stay. `planName`: the plan it is trained in.
+export function suggestWeight(workouts, ex, planName, unit) {
+  const { type, uses_weight, reps_min, reps_max } = ex.plan || {};
+  if (type === 'timed' || uses_weight === false || !reps_max) return null;
+  const key = ex.name.toLowerCase();
+  const sessions = workouts.flatMap(w => {
+    const sets = (w.exercises || []).filter(e => e.name.toLowerCase() === key).flatMap(completedSets);
+    return sets.length ? [{ name: w.name, date: w.date, sets }] : [];
+  });
+  return nextWeight({
+    exercise: { name: ex.name, category: ex.category, sets: ex.targetSets || ex.sets?.length, reps_min, reps_max },
+    plan: planName, sessions, step: unit === 'lbs' ? 5 : 2.5, today: todayStr()
+  });
 }
 
 // Best weight lifted per exercise

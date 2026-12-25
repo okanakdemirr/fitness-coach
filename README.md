@@ -22,7 +22,7 @@ The app also works on its own: offline, without a server, with your data on your
 ## How it fits together
 
 ```mermaid
-flowchart LR
+flowchart TB
   Chat["ChatGPT and Claude"] <-->|"MCP, OAuth"| Server
   App["Phone app<br>offline-first PWA"] <-->|"two-way sync"| Server["Your server<br>Node.js, SQLite"]
   Server -->|"rest and meal notifications"| App

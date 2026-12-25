@@ -1,5 +1,6 @@
 // Simple localStorage wrapper with JSON serialization
 import { storage } from './storage.js';
+import { WORKOUT_REMINDER } from '../server/src/workoutReminder.js';
 
 const PREFIX = 'fitcoach_';
 
@@ -153,6 +154,15 @@ export const store = {
     this.set('reminders', this.getReminders().filter(r => r.id !== id));
   },
 
+  // The server's morning reminder on days with a planned workout
+  getWorkoutReminder() {
+    return { ...WORKOUT_REMINDER, ...this.get('workoutReminder', [])?.[0] };
+  },
+
+  updateWorkoutReminder(updates) {
+    this.set('workoutReminder', [{ ...this.getWorkoutReminder(), ...updates }]);
+  },
+
   // Coach notes: injuries, limits, goals and rules that assistants read too
   getCoachNotes() {
     const notes = this.get('coachNotes', []);
@@ -273,6 +283,7 @@ export const store = {
       bodyStats: this.getBodyStats(),
       customExercises: this.getCustomExercises(),
       reminders: this.getReminders(),
+      workoutReminder: this.getWorkoutReminder(),
       coachNotes: this.getCoachNotes(),
       height: this.get('height'),
       settings: this.getSettings()
@@ -319,6 +330,10 @@ export const store = {
         .filter(r => isObj(r) && r.id && r.title && /^\d\d:\d\d$/.test(r.time) && Array.isArray(r.weekdays))
         .slice(0, 100));
     }
+    const daily = data.workoutReminder;
+    if (isObj(daily) && typeof daily.enabled === 'boolean' && /^([01]\d|2[0-3]):[0-5]\d$/.test(daily.time)) {
+      this.updateWorkoutReminder({ enabled: daily.enabled, time: daily.time });
+    }
     if (Array.isArray(data.coachNotes)) {
       this.set('coachNotes', data.coachNotes
         .filter(n => isObj(n) && n.id && typeof n.text === 'string' && n.text && /^\d{4}-\d\d-\d\d$/.test(n.date))
@@ -343,6 +358,7 @@ export const store = {
     this.set('bodyStats', []);
     this.set('customExercises', []);
     this.set('reminders', []);
+    this.set('workoutReminder', []);
     this.set('coachNotes', []);
     this.set('height', null);
     this.clearActiveWorkout();

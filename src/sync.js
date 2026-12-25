@@ -13,7 +13,7 @@ import {
 const BUILT_IN = import.meta.env?.VITE_API_URL || '';
 // Devices signed in before the app asked for an address used this server. Goes away with the move to the new web address.
 const BEFORE_ADDRESSES = BUILT_IN || 'https://fitcoach.tail08d4b8.ts.net';
-const SYNCED_KEYS = new Set(['workouts', 'templates', 'activeWorkout', 'restEndsAt', 'bodyStats', 'customExercises', 'reminders', 'coachNotes', 'settings', 'height']);
+const SYNCED_KEYS = new Set(['workouts', 'templates', 'activeWorkout', 'restEndsAt', 'bodyStats', 'customExercises', 'reminders', 'workoutReminder', 'coachNotes', 'settings', 'height']);
 const POLL_ACTIVE = 8000;
 const POLL_IDLE = 60000;
 

@@ -99,6 +99,19 @@ test('plan, start, log, correct, finish; users stay separate', async () => {
   assert.equal((await ana.call('show_workout', { workout_name: 'Push' })).structuredContent.exercises[0].last[0].weight_kg, 42.5);
 });
 
+test('an exercise done at the top of its range comes with a suggested weight', async () => {
+  createUser(db, 'gul', 'gul-password');
+  const { call } = await connect('gul');
+  await call('save_workout', { name: 'Push', exercises: [{ name: 'Bench Press', sets: 1, reps_min: 8, reps_max: 10 }, { name: 'Row', sets: 1, reps_min: 8, reps_max: 10 }] });
+  await call('start_workout', { workout_name: 'Push' });
+  await call('log_set', { exercise: 'Bench Press', set_number: 1, weight_kg: 60, reps: 10 });
+  await call('log_set', { exercise: 'Row', set_number: 1, weight_kg: 40, reps: 9 });
+  await call('finish_workout');
+  const [bench, row] = (await call('show_workout', { workout_name: 'Push' })).structuredContent.exercises;
+  assert.deepEqual(bench.suggested, { weight_kg: 62.5, reps_reached: 10, workouts: 1 });
+  assert.equal('suggested' in row, false);
+});
+
 test('the card resource is served and linked from the tool', async () => {
   const { client } = await connect('ana');
   const tool = (await client.listTools()).tools.find((x) => x.name === 'show_workout');

@@ -1,8 +1,8 @@
 import { App } from '@modelcontextprotocol/ext-apps/app-with-deps';
 
 const TEXT = {
-  tr: { start: 'Antrenmanı başlat', finish: 'Antrenmanı bitir', rest: 'Dinlen', go: 'Sıradaki set!', off: 'Bugün planlı antrenman yok.', done: 'Antrenman kaydedildi.', reps: 'tekrar', sec: 'sn ara', last: 'Son', need: 'Tekrar sayısını gir.', loading: 'Yükleniyor…', failed: 'Kaydedilemedi, tekrar dene.', save: 'Seti kaydet', play: 'Başlat', pause: 'Duraklat', resume: 'Devam' },
-  en: { start: 'Start workout', finish: 'Finish workout', rest: 'Rest', go: 'Next set!', off: 'No workout scheduled today.', done: 'Workout saved.', reps: 'reps', sec: 's rest', last: 'Last', need: 'Enter the reps.', loading: 'Loading…', failed: 'Could not save, try again.', save: 'Save set', play: 'Start', pause: 'Pause', resume: 'Resume' }
+  tr: { start: 'Antrenmanı başlat', finish: 'Antrenmanı bitir', rest: 'Dinlen', go: 'Sıradaki set!', off: 'Bugün planlı antrenman yok.', done: 'Antrenman kaydedildi.', reps: 'tekrar', sec: 'sn ara', last: 'Son', next: (kg) => `Tüm setler üst sınıra ulaştı. Ağrın yoksa ${kg} kg dene.`, need: 'Tekrar sayısını gir.', loading: 'Yükleniyor…', failed: 'Kaydedilemedi, tekrar dene.', save: 'Seti kaydet', play: 'Başlat', pause: 'Duraklat', resume: 'Devam' },
+  en: { start: 'Start workout', finish: 'Finish workout', rest: 'Rest', go: 'Next set!', off: 'No workout scheduled today.', done: 'Workout saved.', reps: 'reps', sec: 's rest', last: 'Last', next: (kg) => `All sets reached the top of the range. Try ${kg} kg if nothing hurts.`, need: 'Enter the reps.', loading: 'Loading…', failed: 'Could not save, try again.', save: 'Save set', play: 'Start', pause: 'Pause', resume: 'Resume' }
 };
 let t = TEXT[(navigator.language || '').startsWith('tr') ? 'tr' : 'en'];
 
@@ -172,6 +172,7 @@ function draw() {
       el('div', { className: 'row' }, el('h3', {}, ex.name), el('span', { className: 'mute' }, target(ex))),
       ex.note ? el('div', { className: 'mute' }, ex.note) : null,
       ex.last.length ? el('div', { className: 'mute' }, `${t.last}: ${ex.last.map(past).join(', ')}`) : null,
+      ex.suggested ? el('div', { className: 'next' }, t.next(ex.suggested.weight_kg)) : null,
       ...(active ? Array.from({ length: rows }, (_, i) => setRow(ex, i + 1)) : [])));
   }
   kids.push(el('button', {

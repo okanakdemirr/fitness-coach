@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { nextWeight } from './progression.js';
 
 export const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 export const newToken = () => randomBytes(32).toString('base64url');
@@ -260,6 +261,23 @@ export function trainingStore(db, userId, onSessionChange = () => {}) {
           const key = e.name.toLowerCase();
           if (wanted.has(key) && !found[key] && e.logged.length) found[key] = e.logged;
         }
+      }
+      return found;
+    },
+
+    // The next weight to try per exercise, by lower-case name; those that should stay are left out
+    nextWeights({ name, exercises }) {
+      const past = store.history(50);
+      const found = {};
+      for (const e of exercises) {
+        if (e.type === 'timed' || e.uses_weight === false) continue;
+        const key = e.name.toLowerCase();
+        const sessions = past.flatMap((s) => {
+          const sets = s.exercises.filter((x) => x.name.toLowerCase() === key).flatMap((x) => x.logged);
+          return sets.length ? [{ name: s.name, date: s.date, sets: sets.map((x) => ({ weight: x.weight_kg, reps: x.reps })) }] : [];
+        });
+        const next = nextWeight({ exercise: e, plan: name, sessions, step: 2.5, today: store.today().date });
+        if (next) found[key] = { weight_kg: next.weight, reps_reached: next.reps, workouts: next.sessions };
       }
       return found;
     },

@@ -1,10 +1,10 @@
 // One workout plan in detail: when it repeats, its note and every exercise. Opened as #/plan?id=<template id>
 import { store } from '../store.js';
 import { escapeHtml, formatDate, formatDuration, formatSet, plural, categoryColor } from '../utils.js';
-import { getLastPerformance } from '../analytics.js';
+import { getLastPerformance, suggestWeight } from '../analytics.js';
 import { formatRepeat, nextPlanned } from '../schedule.js';
 import { showExerciseProgress } from '../exerciseProgress.js';
-import { startWorkoutFrom, formatTarget, showTemplateEditor } from './workout.js';
+import { startWorkoutFrom, formatTarget, suggestionLine, showTemplateEditor } from './workout.js';
 
 export const planLink = (id) => `#/plan?id=${encodeURIComponent(id)}`;
 
@@ -69,6 +69,7 @@ function render(container, id) {
           <div class="plan-exercise-target">${escapeHtml(formatTarget(ex) || plural(ex.targetSets || 1, 'set'))}</div>
           ${ex.plan?.note ? `<p class="plan-exercise-note">${escapeHtml(ex.plan.note)}</p>` : ''}
           ${prev && ex.plan?.type !== 'timed' ? `<button class="link-btn plan-exercise-last" data-i="${i}">Last time ${escapeHtml(prev.map(s => formatSet(s, { separator: ' × ', unit })).join(', '))}</button>` : ''}
+          ${suggestionLine(suggestWeight(workouts, ex, plan.name, unit), unit)}
         </li>`;
       }).join('')}
     </ol>

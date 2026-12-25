@@ -12,7 +12,7 @@ import { pickPlan } from '../syncFormat.js';
 import { isPlannedToday, formatRepeat, dayChips, bindDayChips, DAYS } from '../schedule.js';
 import { planLink } from './plan.js';
 import {
-  getLastPerformance, countCompletedSets, workoutVolume, findNewPRs, defaultWorkoutName
+  getLastPerformance, suggestWeight, countCompletedSets, workoutVolume, findNewPRs, defaultWorkoutName
 } from '../analytics.js';
 
 let activeWorkout = null;
@@ -21,6 +21,8 @@ let restTimerUnsubscribe = null;
 let setTimerInterval = null;
 // Previous-session sets per exercise name, cached per render
 let previousCache = new Map();
+// Weight suggestions per exercise name, worked out when the page opens
+let suggestions = new Map();
 // Exercise shown with its sets: an index, -1 for none, or null for the first unfinished one
 let openExercise = null;
 
@@ -85,6 +87,13 @@ export function formatTarget(ex, withRest = true) {
     amount && (sets > 1 || !isTimed(ex) ? `${sets} × ${amount}` : amount),
     withRest && rest_seconds ? `${rest_seconds}s rest` : ''
   ].filter(Boolean).join(', ');
+}
+
+// "All sets reached 10 reps last time. Try 62.5 kg if nothing hurts."
+export function suggestionLine(next, unit) {
+  if (!next) return '';
+  const when = next.sessions > 1 ? 'the last two times' : 'last time';
+  return `<p class="weight-suggestion">All sets reached ${next.reps} reps ${when}. <strong>Try ${formatNumber(next.weight, 2)} ${escapeHtml(unit)}</strong> if nothing hurts.</p>`;
 }
 
 function repRange(ex) {
@@ -275,7 +284,9 @@ function renderActiveWorkout(container) {
   const settings = store.getSettings();
   const workouts = store.getWorkouts();
   previousCache = new Map();
+  suggestions = new Map();
   for (const ex of activeWorkout.exercises) {
+    suggestions.set(ex.name.toLowerCase(), suggestWeight(workouts, ex, activeWorkout.name, settings.weightUnit));
     previousCache.set(ex.name.toLowerCase(), getLastPerformance(workouts, ex.name));
   }
 
@@ -427,6 +438,7 @@ function renderExercises(container, settings) {
         </button>
       </div>
       ${planOf(ex).note ? `<p class="exercise-note">${escapeHtml(planOf(ex).note)}</p>` : ''}
+      ${suggestionLine(suggestions.get(ex.name.toLowerCase()), unit)}
       <div class="set-table${timed ? ' timed' : weighted ? '' : ' bodyweight'}" role="table" aria-label="${escapeHtml(ex.name)} sets">
         <div class="set-header" role="row">
           <span role="columnheader">Set</span>

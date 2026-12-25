@@ -456,8 +456,8 @@ test('a workout started from the FitCoach app on the watch comes back under its 
   const store = trainingStore(db, id);
   const e = (name, sets) => ({ name, type: 'reps', uses_weight: true, sets, reps_min: 8, reps_max: 10, rest_seconds: 60 });
   store.saveWorkout({ name: 'From FitCoach', weekdays: [], exercises: [{ name: 'Isınma', type: 'timed', sets: 1, duration_seconds: 300 }, e('Rope Triceps Pushdown', 2), e('Özel hareket', 1), { name: 'Eğimli yürüyüş', type: 'timed', sets: 1, duration_seconds: 600 }] });
-  // The watch writes the workout it followed and the sets into one file; steps 0, 1, 4 and 6 are exercises
-  const plan = planFile(store.getWorkout('From FitCoach')), sets = fitFile([[null, 0, null, null, 300], [30, 1, 10, 20, 40], [30, 1, 9, 20, 40], [65534, 4, 12, null, 30], [32, 6, null, null, 600]]);
+  // The watch writes the workout it followed and the sets into one file; steps 0, 2, 5 and 7 are exercises
+  const plan = planFile(store.getWorkout('From FitCoach')), sets = fitFile([[null, 0, null, null, 300], [30, 2, 10, 20, 40], [30, 2, 9, 20, 40], [65534, 5, 12, null, 30], [32, 7, null, null, 600]]);
   const body = Buffer.concat([plan.subarray(14, -2), sets.subarray(14, -2)]), head = Buffer.from(plan.subarray(0, 14));
   head.writeUInt32LE(body.length, 4);
   garmin.file = Buffer.concat([head, body, Buffer.alloc(2)]);

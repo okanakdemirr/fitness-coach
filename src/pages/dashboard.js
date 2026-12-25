@@ -1,4 +1,6 @@
 import { store } from '../store.js';
+import { isDemo } from '../storage.js';
+import { isSignedIn } from '../sync.js';
 import {
   formatDate, formatDuration, escapeHtml, todayStr, toDateStr, addDays, startOfWeek,
   formatVolume, formatNumber, plural
@@ -88,7 +90,7 @@ export function dashboardPage(container) {
       </a>
     </div>
 
-    ${renderRecent(workouts, unit)}
+    ${renderRecent(workouts, unit, templates)}
 
     <div id="muscle-map-container" class="mt-24"></div>
   `;
@@ -163,7 +165,7 @@ function renderSchedule(monday, today, dates, templates) {
   return rows.length ? `<ul class="week-plan">${rows.join('')}</ul>` : '';
 }
 
-function renderRecent(workouts, unit) {
+function renderRecent(workouts, unit, templates) {
   const recent = workouts.slice(0, 3);
   if (recent.length === 0) {
     return `
@@ -173,6 +175,7 @@ function renderRecent(workouts, unit) {
         </div>
         <p class="empty-title">Your journey starts here</p>
         <p>Finish your first workout and your progress will show up on this screen.</p>
+        ${templates.length || isDemo || isSignedIn() ? '' : '<a href="?demo" class="btn btn-secondary mt-16">Try it with sample data</a>'}
       </div>
     `;
   }

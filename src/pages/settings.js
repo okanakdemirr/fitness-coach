@@ -1,4 +1,5 @@
 import { store } from '../store.js';
+import { isDemo } from '../storage.js';
 import { showToast, confirmDialog, escapeHtml, todayStr, showModal } from '../utils.js';
 import { applyTheme } from '../theme.js';
 import { account, api, belongsToOther, isSignedIn, signIn, signOut, startSession, syncStatus } from '../sync.js';
@@ -132,7 +133,7 @@ export function settingsPage(container) {
         </div>
       </button>
     </div>
-    <p class="settings-footnote">${isSignedIn()
+    <p class="settings-footnote">${isDemo ? 'This is sample data. Your own data on this device is not touched.' : isSignedIn()
       ? 'Everything is synced to your account, including body weight, reminders, coach notes and settings.'
       : 'Everything is stored on this device only. Export a backup regularly so you don\'t lose your history.'}</p>
 
@@ -295,6 +296,18 @@ function syncLine() {
 
 function renderAccount(container) {
   const group = container.querySelector('#account-group');
+
+  if (isDemo) {
+    group.innerHTML = `
+      <div class="settings-item">
+        <div class="settings-item-text">
+          <div class="settings-item-label">Demo</div>
+          <div class="settings-item-desc">Changes stay in this tab and are gone when you close it. Exit the demo to sign in.</div>
+        </div>
+      </div>
+    `;
+    return;
+  }
 
   if (!isSignedIn()) {
     group.innerHTML = `

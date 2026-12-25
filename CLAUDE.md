@@ -18,7 +18,7 @@ The app has no tests, lint or format scripts of its own. The server's tests also
 ```bash
 cd server
 npm install
-npm test          # Builds the chat card, then runs node --test
+npm test          # Builds the chat card, then runs node --test (also on GitHub, before publishing)
 ./deploy.sh       # Tests, copies to the MSI (systemd user service `fitcoach`) and restarts
 ./reset-password.sh [username]   # Opens a one-time page in the browser to set a new password
 ```
@@ -42,6 +42,8 @@ vite.config.js              # Vite + PWA plugin config (base: /fitness-coach/), 
 src/
   main.js                   # App init, theme, PWA install prompts, audio unlock
   router.js                 # Hash-based SPA router (closes modals, scrolls to top on navigation)
+  storage.js                # Which browser storage is used: the device's, or this tab's for the demo
+  demo.js                   # Demo (?demo): made-up data with dates counted back from today
   store.js                  # LocalStorage data layer (settings defaults, unit conversion, backup/restore)
   utils.js                  # Dates (local time), formatting, toasts, modals/dialogs, sound, vibration, wake lock
   sync.js                   # Account + two-way sync with the server (offline-first)
@@ -100,6 +102,9 @@ Hash-based SPA router (`src/router.js`). Routes are registered in `main.js` via 
 
 ### Data Layer
 `src/store.js` exports a `store` object wrapping LocalStorage with JSON serialization. All keys use the `fitcoach_` prefix. Domain methods: `getWorkouts()`, `saveWorkout()`, `getTemplates()`, `getSettings()`, `getActiveWorkout()`, etc.
+
+### Demo
+`?demo` opens the app with sample data. `storage()` in `src/storage.js` then returns `sessionStorage`, so the real data on the device is neither read nor changed; sync and the API are off. Always go through `store` or `storage()`, never `localStorage` directly, or the demo leaks into real data. `demo.js` holds only made-up values, built around today so that one plan is always due.
 
 ### Pages
 Each page module in `src/pages/` exports a single function (e.g., `dashboardPage`, `workoutPage`). The function receives a container DOM element, builds the UI via `innerHTML` and DOM APIs, attaches event listeners, and returns a cleanup function if needed.

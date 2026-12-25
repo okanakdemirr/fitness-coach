@@ -2,6 +2,7 @@
 // localStorage stays the source the app reads; it works offline and catches up later.
 // Changes are found by comparing each record with a hash of what the server last had,
 // so no other code has to report its edits.
+import { isDemo } from './storage.js';
 import { store, sortWorkouts, DEFAULT_SETTINGS } from './store.js';
 import { globalTimer } from './globalTimer.js';
 import {
@@ -41,6 +42,7 @@ const loadState = () => {
 const emit = (detail) => window.dispatchEvent(new CustomEvent('fitcoach:sync', { detail }));
 
 export async function api(path, body, { keepalive = false, method = 'POST' } = {}) {
+  if (isDemo) throw new Error('The demo never contacts a server');
   const token = account()?.token;
   const res = await fetch(`${API}/api${path}`, {
     method,
@@ -358,6 +360,7 @@ function trackRest(state) {
 }
 
 export function initSync() {
+  if (isDemo) return;
   globalTimer.subscribe(trackRest);
   store.onChange((key) => {
     if (applying || !SYNCED_KEYS.has(key) || !isSignedIn()) return;

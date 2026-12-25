@@ -28,15 +28,22 @@ const gmt = (ms) => new Date(ms).toISOString().replace('Z', '');
 
 // ---------- a FIT file like the watch writes ----------
 // [category, step, reps, kilograms, seconds]; null for what the watch did not record
-function fitFile(sets, { type = 1 } = {}) {
+// heart: [seconds after the first set, bpm]; every second one carries only the end of its time, as the format allows
+function fitFile(sets, { type = 1, starts = [], heart = [] } = {}) {
   const fields = [[0, 4, 0x86], [3, 2, 0x84], [4, 2, 0x84], [5, 1, 0x02], [6, 4, 0x86], [7, 4, 0x84], [11, 2, 0x84]];
   const parts = [Buffer.from([0x40, 0, 0, 225, 0, fields.length, ...fields.flat()])];
-  for (const [category, step, reps, kg, seconds] of sets) {
+  for (const [i, [category, step, reps, kg, seconds]] of sets.entries()) {
     const b = Buffer.alloc(20);
     b.writeUInt32LE((seconds ?? 0) * 1000, 1); b.writeUInt16LE(reps ?? 0xffff, 5); b.writeUInt16LE(kg === null ? 0xffff : kg * 16, 7); b[9] = type;
-    b.writeUInt32LE(1100000000, 10); b.writeUInt16LE(category ?? 0xffff, 14); b.writeUInt16LE(0xffff, 16); b.writeUInt16LE(step ?? 0xffff, 18);
+    b.writeUInt32LE(1100000000 + (starts[i] ?? 0), 10); b.writeUInt16LE(category ?? 0xffff, 14); b.writeUInt16LE(0xffff, 16); b.writeUInt16LE(step ?? 0xffff, 18);
     parts.push(b);
   }
+  if (heart.length) parts.push(Buffer.from([0x41, 0, 0, 20, 0, 2, 253, 4, 0x86, 3, 1, 0x02]), Buffer.from([0x42, 0, 0, 20, 0, 1, 3, 1, 0x02]));
+  heart.forEach(([after, bpm], i) => {
+    const time = Buffer.alloc(4);
+    time.writeUInt32LE(1100000000 + after);
+    parts.push(i % 2 ? Buffer.from([0x80 | 2 << 5 | time[0] & 31, bpm]) : Buffer.concat([Buffer.from([1]), time, Buffer.from([bpm])]));
+  });
   const data = Buffer.concat(parts);
   const head = Buffer.alloc(14);
   head[0] = 14; head.writeUInt32LE(data.length, 4); head.write('.FIT', 8, 'latin1');
@@ -447,6 +454,45 @@ test('a workout recorded only on the watch is added once, with the sets as they 
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
   garmin.fail = { 'download-service': 503 };
   assert.match((await call('add_watch_workout', { activity_id: '987' })).error, /cannot be reached/);
+});
+
+test('the heart rate during each exercise, only for its owner and with permission', async () => {
+  const id = users.ana;
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+  const store = trainingStore(db, id);
+  const e = (name, type = 'reps') => ({ name, type, sets: 1, uses_weight: false, logged: [] });
+  const time = (t) => new Date(at(TODAY, t)).toISOString();
+  store.addFinished({ id: 'hr1', name: 'Mine', date: TODAY, started_at: time('10:00'), ended_at: time('11:00'), exercises: [e('Isınma', 'timed'), e('Bench Press'), e('Pull Up'), e('Squat')] });
+  const range = (from, to, bpm) => Array.from({ length: (to - from) / 5 }, (_, i) => [from + i * 5, bpm]);
+  // Two bench sets, the first with a late peak; the pull-ups follow at once and the heart rate is missing there
+  garmin.file = fitFile([[31, 0, null, null, 100], [0, 1, 10, 20, 40], [0, 1, 10, 20, 40], [21, null, 8, null, 30]], {
+    starts: [0, 100, 200, 240], heart: [...range(0, 100, 90), ...range(100, 140, 100), [140, 130], [170, 170], ...range(200, 240, 120), [240, 180]]
+  });
+  try {
+    await connect();
+    const mine = await app();
+    // What follows the warm-up at once belongs to the next exercise
+    const expected = [{ name: 'Isınma', avg_bpm: 90, max_bpm: 90, sets_measured: 1 }, { name: 'Bench Press', avg_bpm: 110, max_bpm: 130, sets_measured: 2 }];
+    assert.deepEqual((await mine('/health/during/hr1/exercises')).exercises, expected);
+    assert.deepEqual((await (await app('ben'))('/health/during/hr1/exercises')).exercises, []);
+    assert.deepEqual((await mine('/health/during/none/exercises')).exercises, []);
+    const { call } = await assistant();
+    assert.deepEqual((await call('get_activity_metrics', { activity_id: '987' })).data.heart_rate_by_exercise, expected);
+    assert.equal(/bpm/.test(JSON.stringify(store.history(5))), false);
+
+    garmin.fail = { 'download-service': 404 };
+    assert.deepEqual((await mine('/health/during/hr1/exercises')).exercises, []);
+    garmin.fail = {};
+    await health.connect(id, { categories: ['activity'], keyExpires: '2030-01-01' });
+    await health.idle();
+    const before = importedFiles();
+    assert.deepEqual((await mine('/health/during/hr1/exercises')).exercises, []);
+    assert.equal(importedFiles(), before);
+  } finally {
+    garmin.file = null;
+    garmin.fail = {};
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+  }
 });
 
 const importedFiles = () => garmin.requests.filter((r) => r.includes('download-service')).length;

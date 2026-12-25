@@ -1192,6 +1192,22 @@
   color: var(--text-muted);
 }
 
+.detail-exercise-bpm {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-exercise-bpm:empty:not(.expected) {
+  display: none;
+}
+
+.detail-exercise-bpm.expected {
+  min-height: 18px;
+}
+
 .session-list {
   display: flex;
   flex-direction: column;

@@ -6,7 +6,7 @@ import {
 } from '../utils.js';
 import { countCompletedSets, workoutVolume, workoutTitle } from '../analytics.js';
 import { startWorkoutFrom } from './workout.js';
-import { renderDuring, renderWatchWorkouts } from '../watchWorkouts.js';
+import { renderDuring, renderExerciseHeart, renderWatchWorkouts } from '../watchWorkouts.js';
 
 export function progressTabs(active) {
   return `
@@ -126,6 +126,7 @@ function showWorkoutDetail(workout, container) {
 
   function renderView() {
     const exercises = workout.exercises || [];
+    const fromWatch = workout.id.startsWith('watch-'); // keeps room for the heart rate, which arrives a little later
     el.innerHTML = `
       <div class="modal-header">
         <div>
@@ -153,6 +154,7 @@ function showWorkoutDetail(workout, container) {
               <span class="set-pill ${s.completed ? '' : 'muted'}"><b>${i + 1}</b> ${escapeHtml(formatSet(s, { separator: ' × ', unit }))}</span>
             `).join('')}
           </div>
+          <div class="detail-exercise-bpm${fromWatch ? ' expected' : ''}" data-bpm="${escapeHtml(ex.name)}"></div>
         </div>
       `).join('')}
       <div class="modal-actions stacked mt-16">
@@ -168,7 +170,10 @@ function showWorkoutDetail(workout, container) {
     `;
 
     // The sheet is not on the page yet during the first drawing
-    requestAnimationFrame(() => renderDuring(el.querySelector('#watch-during'), workout.id));
+    requestAnimationFrame(() => {
+      renderDuring(el.querySelector('#watch-during'), workout.id);
+      renderExerciseHeart(el, workout.id);
+    });
 
     el.querySelector('#repeat-workout').addEventListener('click', async () => {
       if (store.getActiveWorkout()) {

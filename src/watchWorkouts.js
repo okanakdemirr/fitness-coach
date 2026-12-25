@@ -78,6 +78,18 @@ function showFound(id, { session, report }, onAdded) {
   });
 }
 
+// Heart rate next to each exercise of a finished workout. `sheet` holds an empty [data-bpm] line per exercise.
+export async function renderExerciseHeart(sheet, workoutId) {
+  if (!isSignedIn()) return;
+  let exercises;
+  try { ({ exercises } = await read(`/health/during/${encodeURIComponent(workoutId)}/exercises`)); } catch { return; }
+  if (!sheet.isConnected) return;
+  sheet.querySelectorAll('[data-bpm]').forEach((line) => {
+    const e = exercises.find((x) => x.name === line.dataset.bpm);
+    if (e) line.textContent = `Heart rate ${e.avg_bpm} average, ${e.max_bpm} highest`;
+  });
+}
+
 // Heart rate and calories under the numbers of a finished workout
 export async function renderDuring(section, workoutId) {
   if (!isSignedIn()) return;

@@ -1,4 +1,4 @@
-// Reads the strength sets, and the workout they followed, out of an activity file. Garmin's answers only sum sets up per exercise;
+// Reads the strength sets, the workout they followed and the heart rate out of an activity file. Garmin's answers only sum sets up per exercise;
 // the single sets are in the original FIT file, which arrives inside a zip.
 // https://developer.garmin.com/fit/protocol/
 import { inflateRawSync } from 'node:zlib';
@@ -6,6 +6,7 @@ import { inflateRawSync } from 'node:zlib';
 const MAX_FILE = 30 * 1024 * 1024;
 const FIT_EPOCH = 631065600; // seconds between 1970 and FIT's own start, 31 December 1989
 const MESSAGES = {
+  20: { kind: 'record', fields: { 3: 'bpm' } },
   225: { kind: 'set', fields: { 0: 'duration', 3: 'reps', 4: 'weight', 5: 'type', 6: 'start', 7: 'category', 11: 'step' } },
   26: { kind: 'workout', fields: { 8: 'name' } },
   27: { kind: 'step', fields: { 254: 'index', 0: 'name', 1: 'by', 2: 'value', 4: 'times', 7: 'intensity', 8: 'note', 10: 'category', 11: 'exercise' } },
@@ -44,6 +45,7 @@ function readMessages(bytes) {
   const end = Math.min(b.length, b[0] + b.readUInt32LE(4));
   const layouts = new Map();
   const found = [];
+  let clock = 0; // the time of the last message; some only carry its lowest five bits
   for (let at = b[0]; at < end;) {
     const header = b[at++];
     if (!(header & 0x80) && header & 0x40) { // describes the messages that follow
@@ -59,14 +61,16 @@ function readMessages(bytes) {
         for (let i = 0; i < n; i++) extra += b[at + i * 3 + 1];
         at += n * 3;
       }
-      layouts.set(header & 0x0f, { big, message, fields, size: fields.reduce((t, f) => t + f.size, extra) });
+      layouts.set(header & 0x0f, { big, message, fields, size: fields.reduce((t, f) => t + f.size, extra), clockAt: fields.some((f) => f.id === 253) ? fields.slice(0, fields.findIndex((f) => f.id === 253)).reduce((t, f) => t + f.size, 0) : -1 });
       continue;
     }
     const layout = layouts.get(header & 0x80 ? (header >> 5) & 3 : header & 0x0f);
     if (!layout) throw new Error('Damaged FIT file');
+    if (header & 0x80) clock += ((header & 31) - clock) & 31;
+    else if (layout.clockAt >= 0) clock = layout.big ? b.readUInt32BE(at + layout.clockAt) : b.readUInt32LE(at + layout.clockAt);
     const wanted = MESSAGES[layout.message];
     if (wanted) {
-      const raw = { kind: wanted.kind };
+      const raw = { kind: wanted.kind, at: clock };
       let pos = at;
       for (const { id, size, unit, text } of layout.fields) {
         const name = wanted.fields[id];
@@ -86,6 +90,7 @@ function readMessages(bytes) {
 
 // sets: [{ started_at, seconds, reps, weight_kg, category, step }] of the active sets. What the watch did not
 // record is null: a weight of zero means that none was entered.
+// heart: [[milliseconds, bpm]] over the whole activity
 // plan: the workout the activity followed, { name, steps: [{ index, name, note, warm_up, sets }] }, or null
 export function readActivity(bytes) {
   const all = readMessages(bytes);
@@ -97,6 +102,7 @@ export function readActivity(bytes) {
   const [workout] = of('workout'), steps = of('step'), titles = of('title');
   return {
     sets,
+    heart: of('record').filter((r) => r.at && r.bpm).map((r) => [(r.at + FIT_EPOCH) * 1000, r.bpm]),
     plan: workout ? {
       name: workout.name || null,
       steps: steps.filter((s) => s.by !== REPEAT && (s.category != null || s.intensity === WARM_UP)).map((s) => ({

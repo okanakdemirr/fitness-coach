@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { CATEGORIES, SECTIONS } from './categories.js';
 import { MIN_HISTORY, agreement, compare, median, performance, rankCorrelation, regularity, trend, usualRange } from './analysis.js';
 import { addDays } from './health.js';
-import { createImporter, workoutFor } from './workouts.js';
+import { createImporter, heartByExercise, workoutFor } from './workouts.js';
 
 export const HEALTH_INSTRUCTIONS = ' The user also connected a watch; the health tools read its data. Say how old the data is when it matters, using device_synced_at and measured_to. '
   + 'null means there is no value, never zero; the missing list says why. Never diagnose, and do not judge from one metric. Before saying whether to train or how hard, call get_recovery_status: it holds the coach notes, today\'s plan and a reading that needs at least two signals to agree. Coach notes about injuries come before every metric. '
@@ -237,7 +237,7 @@ export function registerHealthTools(server, health, store, timezone) {
   }
 
   tool('get_activity_metrics', 'Get activity metrics',
-    'Activities recorded on the watch, newest first: heart rate, minutes in heart rate zones, training load and effect, calories, and the FitCoach workout done at the same time. Pass activity_id for one activity with its heart rate over time. Sets and weights are in get_history.',
+    'Activities recorded on the watch, newest first: heart rate, minutes in heart rate zones, training load and effect, calories, and the FitCoach workout done at the same time. Pass activity_id for one activity with its heart rate over time and, for a strength workout, during each exercise. Sets and weights are in get_history.',
     { ...range, activity_id: z.string().regex(/^[\w-]{1,40}$/).optional() }, async ({ activity_id, to = today(), from = addDays(to, -29) }) => {
       if (!health.allows('activity')) return fail(`The user did not allow "${CATEGORIES.activity}".`);
       const sessions = store.history(400);
@@ -261,6 +261,15 @@ export function registerHealthTools(server, health, store, timezone) {
           const [zones, ...parts] = await Promise.all([health.zones(), ...dates(local(start).slice(0, 10), local(end).slice(0, 10)).map((d) => health.heartRate(d))]);
           data.zone_lower_limits_bpm = zones; // the limits of today, which may have changed since
           data.heart_rate = { columns: ['minute', 'bpm'], points: parts.flat().filter(([t]) => t >= start && t <= end).map(([t, v]) => [Math.round((t - start) / 60000), v]) };
+        }
+        if (a.has_sets && health.allows('heart')) {
+          try {
+            data.heart_rate_by_exercise = await heartByExercise(health, a, workoutFor(a, sessions), local(a.started_at).slice(0, 10));
+            data.heart_rate_by_exercise_note = 'Measured at the wrist during the sets, so rough for lifting: grip disturbs it and the heart answers a short set late. It says nothing about muscle or strength; compare timed work such as the same walk instead.';
+          } catch (e) {
+            if (e.code !== 'unavailable') throw e;
+            data.heart_rate_by_exercise = null; // the activity file could not be read this time
+          }
         }
         return answer(wrap(data, [a]));
       }

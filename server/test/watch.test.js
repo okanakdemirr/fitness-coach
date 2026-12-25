@@ -83,6 +83,9 @@ test('the workout file keeps every name, set count and note, also of exercises G
     ['Isınma', 1, '', true], ['Bench Press', 3, '8-10 reps. Yavaş in', false], ['Özel hareket', 1, '', false],
     ['Rope Triceps Pushdown', 2, '12-15 reps', false], ['Rope Pushdown', 2, '', false], ['Eğimli yürüyüş', 1, 'Hız 5', false]
   ]);
+  // Between the warm-up and the first set: a rest until the button is pressed (5), without a time
+  assert.deepEqual(plan.steps.slice(0, 2).map((s) => s.index), [0, 2]);
+  assert.ok(file.includes(Buffer.concat([Buffer.from('Rest'.padEnd(40, '\0')), Buffer.from([5, 0xff, 0xff, 0xff, 0xff])])));
   const weight = Buffer.alloc(2); weight.writeUInt16LE(4250);
   assert.ok(file.includes(weight)); // the weight of last time
 });

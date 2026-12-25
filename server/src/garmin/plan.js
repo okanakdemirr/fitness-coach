@@ -25,6 +25,9 @@ export function planFile(plan, last = {}) {
     });
     if (e.rest_seconds) steps.push({ name: 'Rest', kind: 'rest', seconds: e.rest_seconds });
     if (e.sets > 1) steps.push({ repeat_from: at, times: e.sets });
+    // Without a break the watch starts the next set as soon as the warm-up ends, and then the two get mixed up.
+    // This rest has no time: it lasts until the button is pressed.
+    if (warmup && !e.rest_seconds && n < plan.exercises.length - 1) steps.push({ name: 'Rest', kind: 'rest' });
   });
   return workoutFile({ name: plan.name, id: randomBytes(4).readUInt32LE() || 1, steps });
 }

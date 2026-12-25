@@ -28,6 +28,31 @@ function match(exercise, list) {
   return noted.length === 1 ? noted[0] : null;
 }
 
+const LAG = 15000; // the heart answers a set a little late, so its peak may come just after it
+
+// Heart rate during the sets of each exercise, under the names of the FitCoach workout when there is one.
+// Read when asked and not stored. Empty when the watch did not measure it or the user did not allow it.
+export async function heartByExercise(watch, a, session, date) {
+  if (!a.has_sets || !watch.allows('activity') || !watch.allows('heart')) return [];
+  const { sets, heart } = await watch.workout(a.id, date);
+  const found = new Map();
+  sets.forEach((set, i) => {
+    const name = session ? match(set.exercise, session.exercises)?.name : set.exercise.name;
+    if (!name || !set.started_at || !set.seconds) return;
+    const from = Date.parse(set.started_at), to = from + set.seconds * 1000;
+    const next = Date.parse(sets[i + 1]?.started_at ?? '') || Infinity;
+    const during = heart.filter(([t]) => t >= from && t < to).map((p) => p[1]);
+    if (during.length < 3) return;
+    const after = heart.filter(([t]) => t >= to && t < Math.min(to + LAG, next)).map((p) => p[1]);
+    const e = found.get(name) ?? { bpm: [], max: 0, sets: 0 };
+    e.bpm.push(...during);
+    e.max = Math.max(e.max, ...during, ...after);
+    e.sets++;
+    found.set(name, e);
+  });
+  return [...found].map(([name, e]) => ({ name, avg_bpm: Math.round(e.bpm.reduce((x, y) => x + y) / e.bpm.length), max_bpm: e.max, sets_measured: e.sets }));
+}
+
 export function createImporter(watch, store) {
   const { localDate } = store;
 
@@ -109,12 +134,24 @@ export function createImporter(watch, store) {
     return found;
   }
 
+  const recordingOf = (s) => {
+    const from = Date.parse(s.started_at), to = Date.parse(s.ended_at);
+    return watch.activities(new Date(from - 6 * 36e5).toISOString(), new Date(to).toISOString()).find((a) => workoutFor(a, [s]));
+  };
+
+  // The same for its single exercises; slower, as it needs the activity file
+  async function exercises(id) {
+    const s = store.history(400).find((x) => x.id === id);
+    const a = s && watch.allows('activity') && recordingOf(s);
+    return a ? heartByExercise(watch, a, s, localDate(a.started_at)) : [];
+  }
+
   // What the watch measured during one FitCoach workout; read when asked, not stored with it
   async function during(id) {
     const s = store.history(400).find((x) => x.id === id);
     if (!s) return null;
     const from = Date.parse(s.started_at), to = Date.parse(s.ended_at);
-    const a = watch.allows('activity') && watch.activities(new Date(from - 6 * 36e5).toISOString(), new Date(to).toISOString()).find((x) => workoutFor(x, [s]));
+    const a = watch.allows('activity') && recordingOf(s);
     if (a) {
       return { recorded: true, avg_bpm: a.avg_bpm ?? null, max_bpm: a.max_bpm ?? null, kcal: a.kcal ?? null, zone_minutes: a.zone_seconds?.map((v) => (v === null ? null : Math.round(v / 60))) ?? null };
     }
@@ -125,7 +162,7 @@ export function createImporter(watch, store) {
     return { recorded: false, avg_bpm: Math.round(bpm.reduce((x, y) => x + y) / bpm.length), max_bpm: Math.max(...bpm), kcal: null, zone_minutes: null };
   }
 
-  return { open, read, add, during };
+  return { open, read, add, during, exercises };
 }
 
 // Adds what was done after a FitCoach plan without asking, and tells the phone. Never twice, and not again

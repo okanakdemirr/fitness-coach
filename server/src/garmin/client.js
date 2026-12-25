@@ -105,7 +105,7 @@ export function createGarmin({ baseUrl = BASE, retryDelays = [2000, 8000] } = {}
         }
         return found;
       },
-      // The single sets of a strength activity on this day, and the plan it followed
+      // The single sets of a strength activity on this day, the plan it followed and the heart rate during it
       async workout(id, date) {
         const [plans, activity, file] = await Promise.all([
           json(`/activity-service/activity/${id}/workouts`), json('/activitylist-service/activities/search/activities', { startDate: date, endDate: date, start: 0, limit: PAGE }),
@@ -114,12 +114,13 @@ export function createGarmin({ baseUrl = BASE, retryDelays = [2000, 8000] } = {}
         const plan = list(plans)[0];
         const steps = list(plan?.steps);
         const summary = list(list(activity).find((a) => String(a.activityId) === id)?.summarizedExerciseSets);
-        let read = { sets: [], plan: null };
+        let read = { sets: [], heart: [], plan: null };
         try { if (file) read = readActivity(await file.arrayBuffer()); } catch { throw new SourceError('unavailable', 'unreadable activity file'); }
         // Garmin does not list a workout that came from the FitCoach app on the watch, but the file contains it
         const sent = plan ? null : read.plan;
         const named = (s) => s?.name && !s.warm_up ? { name: s.name, also: [], note: s.note } : null;
         return {
+          heart: read.heart,
           plan: plan ? { name: plan.workoutName ?? null, exercises: plannedSets(steps) }
             : sent && { name: sent.name, exercises: sent.steps.filter(named).map((s) => ({ exercise: named(s), sets: s.sets })) },
           sets: read.sets.map(({ category, step, ...s }) => {

@@ -144,6 +144,7 @@ export function createApi(db, notifier, health, publicUrl, importWorkouts) {
       if (!from) throw Object.assign(new Error('No watch is connected.'), { readable: true });
       return from[save ? 'add' : 'read'](activity_id);
     }));
+    api.get('/health/during/:id/exercises', readable(async (req) => ({ exercises: await importer(req)?.exercises(req.params.id) ?? [] })));
     api.get('/health/during/:id', readable(async (req) => ({ watch: await importer(req)?.during(req.params.id) ?? null })));
   }
   api.post('/logout', (req, res) => { req.device.signOut(); res.json({ ok: true }); });

@@ -21,6 +21,7 @@ npm install
 npm test          # Builds the chat card, then runs node --test (also on GitHub, before publishing)
 ./deploy.sh       # Tests, copies to the MSI (systemd user service `fitcoach`) and restarts
 ./reset-password.sh [username]   # Opens a one-time page in the browser to set a new password
+./test/docker.sh  # Sets the server up with Docker as in the README, in a temporary folder (also on GitHub)
 ```
 
 ## Tech Stack
@@ -111,6 +112,9 @@ Each page module in `src/pages/` exports a single function (e.g., `dashboardPage
 
 ### Sync
 `localStorage` is what the app reads; `sync.js` compares each template/workout with a hash of what the server last had, so code that edits data does not report changes. The active workout is merged set by set (`mergeSession`). When data changes remotely, the current page's `content.onDataChange` runs; pages set it if they can redraw safely. Prescribed values (type, rep range, duration, rest, note) live in `exercise.plan` with the server's field names; use `pickPlan()` to build one. The timer of a timed set is shared too (`exercise.timers` on the server: `ends_at` while running, `left` while paused); when it runs out the server logs the set and sends a notification (`push.js`), and an open app or card logs the same set itself. The server stores kilograms. Body weight, height, own exercises, reminders, coach notes and settings sync as small `kind:key` records (`RECORD_KINDS` in `syncFormat.js`, `KINDS` in `server/src/api.js`); the weight unit stays per device. When adding a kind, deploy the server before the app; devices then fetch everything once more by themselves (`kinds` in the sync state). A template's `weekdays` repeat every week; nothing is created ahead, each page works out what is due from them (`schedule.js`). A template's `notes` is advice shown while training; a workout's `notes` is what the user wrote about it.
+
+### Running the server
+Settings come from the environment and are explained in `settings.conf.example`; defaults in the code suit a server without Docker behind a proxy on the same machine. `Dockerfile` sets the others, and `docker-entrypoint.sh` (the `coach` command in the container) works as the owner of the data folder. Everything that must survive an update is in the folder of `DB_FILE`. The app has no fixed server: the address is typed when signing in and kept per device (`server`, not synced or exported). `keepOldServer` gives devices that signed in before that the address they already used; remove it when the app moves to a new web address.
 
 ### Weight suggestions
 `nextWeight` in `server/src/progression.js` is the only place with the rule; the app (`suggestWeight` in `analytics.js`) and the server (`nextWeights` in `db.js`) both use it. More weight is suggested when every planned set reached the top of the rep range at the same weight, for legs, fixed reps and big jumps only after two workouts in a row. Plans with "light" or "hafif" in their name are left out. It is only a line of text: nothing changes a weight by itself, and the watch keeps showing the last one.

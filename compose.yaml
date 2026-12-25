@@ -1,0 +1,17 @@
+# docker compose up -d --build
+services:
+  coach:
+    build: .
+    env_file: settings.conf
+    environment: # fixed inside the container; to use another port, set HOST_PORT when starting
+      HOST: 0.0.0.0
+      PORT: 8095
+      DB_FILE: /data/fitcoach.db
+    volumes:
+      - ./data:/data # everything worth keeping: database, keys and daily backups
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8095}:8095" # only this machine; your HTTPS proxy or tunnel forwards to it
+    init: true # stops at once when asked to
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true

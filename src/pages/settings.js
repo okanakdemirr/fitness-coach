@@ -2,7 +2,7 @@ import { store } from '../store.js';
 import { isDemo } from '../storage.js';
 import { showToast, confirmDialog, escapeHtml, todayStr, showModal } from '../utils.js';
 import { applyTheme } from '../theme.js';
-import { account, api, belongsToOther, isSignedIn, signIn, signOut, startSession, syncStatus } from '../sync.js';
+import { account, api, belongsToOther, isSignedIn, parseServer, serverUrl, signIn, signOut, startSession, syncStatus } from '../sync.js';
 import { renderHealthConnection } from '../healthConnection.js';
 import { disablePush, enablePush, pushEnabled, pushSupported } from '../push.js';
 
@@ -331,6 +331,7 @@ function renderAccount(container) {
     <div class="settings-item">
       <div class="settings-item-text">
         <div class="settings-item-label">${escapeHtml(account().user.username)}</div>
+        <div class="settings-item-desc">${escapeHtml(serverUrl().replace(/^https?:\/\//, ''))}</div>
         <div class="settings-item-desc" id="sync-line">${escapeHtml(syncLine())}</div>
       </div>
       <button class="btn btn-secondary btn-sm" id="sign-out">Sign out</button>
@@ -405,6 +406,8 @@ function showSignIn(container) {
       <button class="modal-close" data-close aria-label="Close">&times;</button>
     </div>
     <form id="sign-in-form">
+      <label class="input-label" for="sign-in-server">Server address</label>
+      <input class="input mb-16" id="sign-in-server" type="text" inputmode="url" value="${escapeHtml(serverUrl())}" placeholder="fit.example.com" autocomplete="url" autocapitalize="none" autocorrect="off" spellcheck="false" required>
       <label class="input-label" for="sign-in-user">Username</label>
       <input class="input mb-16" id="sign-in-user" autocomplete="username" autocapitalize="none" autocorrect="off" required>
       <label class="input-label" for="sign-in-pass">Password</label>
@@ -419,15 +422,22 @@ function showSignIn(container) {
 
   el.querySelector('#sign-in-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    const server = parseServer(el.querySelector('#sign-in-server').value);
+    if (!server) {
+      error.textContent = 'Enter the address of your server, for example https://fit.example.com.';
+      error.classList.remove('hidden');
+      return;
+    }
     button.disabled = true;
     error.classList.add('hidden');
     let session;
     try {
-      session = await signIn(el.querySelector('#sign-in-user').value.trim(), el.querySelector('#sign-in-pass').value);
+      session = await signIn(el.querySelector('#sign-in-user').value.trim(), el.querySelector('#sign-in-pass').value, server);
     } catch (err) {
       error.textContent = err.status === 401 ? 'Wrong username or password.'
         : err.status === 429 ? 'Too many attempts. Try again in 15 minutes.'
-        : 'Couldn\'t reach the server. Check your connection.';
+        : err.status === 404 || err instanceof SyntaxError ? 'There is no FitCoach server at this address.'
+        : 'Couldn\'t reach the server. Check the address and your connection.';
       error.classList.remove('hidden');
       button.disabled = false;
       return;

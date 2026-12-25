@@ -10,7 +10,9 @@ import {
   RECORD_KINDS, toRecord, settingsRecord
 } from './syncFormat.js';
 
-const API = import.meta.env?.VITE_API_URL || 'https://fitcoach.tail08d4b8.ts.net';
+const BUILT_IN = import.meta.env?.VITE_API_URL || '';
+// Devices signed in before the app asked for an address used this server. Goes away with the move to the new web address.
+const BEFORE_ADDRESSES = BUILT_IN || 'https://fitcoach.tail08d4b8.ts.net';
 const SYNCED_KEYS = new Set(['workouts', 'templates', 'activeWorkout', 'restEndsAt', 'bodyStats', 'customExercises', 'reminders', 'coachNotes', 'settings', 'height']);
 const POLL_ACTIVE = 8000;
 const POLL_IDLE = 60000;
@@ -24,6 +26,22 @@ let status = 'idle'; // idle | syncing | offline
 export const account = () => store.get('account', null);
 export const isSignedIn = () => Boolean(account()?.token);
 export const syncStatus = () => status;
+export const serverUrl = () => store.get('server', null) || BUILT_IN;
+
+// What someone typed, as an origin such as https://fit.example.com, or null. Passwords only travel over https.
+export function parseServer(text) {
+  const typed = text.trim();
+  const local = /^(https?:\/\/)?localhost(:|\/|$)/i.test(typed);
+  const full = /^[a-z]+:\/\//i.test(typed) ? typed : `${local ? 'http' : 'https'}://${typed}`;
+  if (!URL.canParse(full)) return null;
+  const { protocol, origin, hostname, username } = new URL(full);
+  return !username && (protocol === 'https:' || (protocol === 'http:' && hostname === 'localhost')) ? origin : null;
+}
+
+// Runs before the first page is drawn, since pages already ask the server for things
+export function keepOldServer() {
+  if (!store.get('server', null) && (account() || store.get('sync', null))) store.set('server', BEFORE_ADDRESSES);
+}
 
 const KINDS = Object.keys(RECORD_KINDS).join();
 const emptyState = (userId) => ({ userId, kinds: KINDS, rev: -1, plans: {}, sessions: {}, records: {}, base: null });
@@ -41,10 +59,10 @@ const loadState = () => {
 
 const emit = (detail) => window.dispatchEvent(new CustomEvent('fitcoach:sync', { detail }));
 
-export async function api(path, body, { keepalive = false, method = 'POST' } = {}) {
+export async function api(path, body, { keepalive = false, method = 'POST', server = serverUrl() } = {}) {
   if (isDemo) throw new Error('The demo never contacts a server');
-  const token = account()?.token;
-  const res = await fetch(`${API}/api${path}`, {
+  const token = server === serverUrl() && account()?.token;
+  const res = await fetch(`${server}/api${path}`, {
     method,
     keepalive,
     headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
@@ -61,9 +79,10 @@ export async function api(path, body, { keepalive = false, method = 'POST' } = {
 
 // ===== ACCOUNT =====
 
-export async function signIn(username, password) {
-  const { token, user } = await api('/login', { username, password });
-  return { token, user };
+export async function signIn(username, password, server = serverUrl()) {
+  const { token, user } = await api('/login', { username, password }, { server });
+  if (!token || !user?.id) throw Object.assign(new Error('Not a FitCoach server'), { status: 404 });
+  return { token, user, server };
 }
 
 // True when this device holds data that was synced with a different account
@@ -72,10 +91,11 @@ export const belongsToOther = (user) => {
   return Boolean(owner && owner !== user.id);
 };
 
-export function startSession({ token, user }, { replaceData = false } = {}) {
+export function startSession({ token, user, server }, { replaceData = false } = {}) {
   applying = true;
   if (replaceData) store.clearAll();
   if (replaceData || !store.get('sync', null)) store.set('sync', emptyState(user.id));
+  store.set('server', server);
   store.set('account', { token, user });
   applying = false;
   failures = 0;

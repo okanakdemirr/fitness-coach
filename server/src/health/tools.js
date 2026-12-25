@@ -2,7 +2,7 @@
 // Every answer says when its data was measured and synced, and why a value is missing.
 import { z } from 'zod';
 import { CATEGORIES, SECTIONS } from './categories.js';
-import { MIN_HISTORY, agreement, compare, median, performance, rankCorrelation, regularity, trend, usualRange } from './analysis.js';
+import { MIN_HISTORY, agreement, compare, effortsOf, median, performance, rankCorrelation, regularity, sameEffort, trend, usualRange } from './analysis.js';
 import { addDays } from './health.js';
 import { createImporter, heartByExercise, workoutFor } from './workouts.js';
 
@@ -334,22 +334,13 @@ export function registerHealthTools(server, health, store, timezone) {
     };
   }
 
-  function fitness(days, from) {
+  function fitness(days, from, sessions) {
     const recent = [...days].filter(([d]) => d >= from);
     const estimates = recent.filter(([, d]) => d.vo2max).map(([date, d]) => ({ date, value: d.vo2max.value }));
-    const efforts = recent.flatMap(([date, d]) => (d.efforts ?? []).map((e) => ({ date, ...e })));
-    const groups = Object.values(Object.groupBy(efforts, (e) => `${e.exercise}|${e.minutes}`));
     return {
       vo2max: { allowed: health.allows('activity'), first: estimates[0] ?? null, latest: estimates.at(-1) ?? null, note: SPARSE },
-      same_effort: groups.map((g) => {
-        const bpm = g.map((e) => e.avg_bpm);
-        const change = g.length >= 6 ? median(bpm.slice(-3)) - median(bpm.slice(0, 3)) : null;
-        return {
-          exercise: g[0].exercise, minutes: g[0].minutes, times: g.length, heart_rate: g.slice(-10).map(({ date, avg_bpm }) => ({ date, avg_bpm })), change_bpm: change,
-          direction: change === null ? 'unknown' : Math.abs(change) < 4 ? 'steady' : change < 0 ? 'lower_heart_rate' : 'higher_heart_rate', ...(change === null && { reason: 'needs 6 times' })
-        };
-      }),
-      note: 'same_effort is the average heart rate in the second half of a timed set such as the walk after a workout. A lower one at the same speed and incline suggests better fitness; FitCoach does not know whether speed and incline were the same. Heat, caffeine and tiredness also change it.'
+      same_effort: sameEffort(effortsOf(recent), sessions),
+      note: 'same_effort is the average heart rate in the second half of a timed set such as the walk after a workout. A lower one at the same speed and incline suggests better fitness; a changed number in plan_note, such as the speed or incline, starts a new group, but FitCoach does not know whether the user followed it. Heat, caffeine and tiredness also change it.'
     };
   }
 
@@ -362,7 +353,7 @@ export function registerHealthTools(server, health, store, timezone) {
       const sessions = all.filter((s) => s.date >= from);
       const { missing, coverage, ...rest } = envelope({
         days: length, days_with_data: days.size, workouts: sessions.length,
-        around_training: aroundTraining(days, from, sessions), performance_and_recovery: recoveryAndPerformance(days, from, all), fitness: fitness(days, from)
+        around_training: aroundTraining(days, from, sessions), performance_and_recovery: recoveryAndPerformance(days, from, all), fitness: fitness(days, from, all)
       }, { from, to: today(), days, sections: ['heart', 'sleep', 'activity'] });
       return answer(rest);
     });

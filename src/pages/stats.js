@@ -10,6 +10,7 @@ import {
 import { barChart } from '../charts.js';
 import { showExerciseProgress } from '../exerciseProgress.js';
 import { progressTabs } from './history.js';
+import { renderEffortTrend } from '../watchWorkouts.js';
 
 export function statsPage(container) {
   const workouts = store.getWorkouts();
@@ -142,6 +143,8 @@ export function statsPage(container) {
       </section>
     ` : ''}
 
+    <div id="effort-trend"></div>
+
     ${records.length ? `
       <div class="section-header">
         <h2 class="section-title">Personal records</h2>
@@ -161,6 +164,7 @@ export function statsPage(container) {
     ` : ''}
   `;
 
+  renderEffortTrend(container.querySelector('#effort-trend'));
   container.querySelectorAll('.record-item').forEach(btn => {
     btn.addEventListener('click', () => showExerciseProgress(btn.dataset.name));
   });

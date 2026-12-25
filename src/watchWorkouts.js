@@ -2,7 +2,8 @@
 // and what the watch measured during a workout. Read from the server each time and never stored on the device.
 import { api, isSignedIn, syncNow } from './sync.js';
 import { store } from './store.js';
-import { escapeHtml, formatDate, formatDateFull, formatDurationMs, formatSet, plural, showModal, showToast } from './utils.js';
+import { lineChart } from './charts.js';
+import { escapeHtml, formatDate, formatDateFull, formatDurationMs, formatSet, formatShortDate, plural, showModal, showToast } from './utils.js';
 import { fromServerSession } from './syncFormat.js';
 
 const read = (path) => api(path, null, { method: 'GET' });
@@ -88,6 +89,31 @@ export async function renderExerciseHeart(sheet, workoutId) {
     const e = exercises.find((x) => x.name === line.dataset.bpm);
     if (e) line.textContent = `Heart rate ${e.avg_bpm} average, ${e.max_bpm} highest`;
   });
+}
+
+// The heart rate of the same timed work over time, such as the walk after a workout. Shows the one done last.
+const DIRECTIONS = {
+  lower_heart_rate: (n) => `${n} bpm lower than at the start. Your heart works less for the same effort.`,
+  higher_heart_rate: (n) => `${n} bpm higher than at the start. Heat, poor sleep, caffeine or tiredness can do this too.`,
+  steady: () => 'About the same as at the start.'
+};
+export async function renderEffortTrend(section) {
+  if (!isSignedIn()) return;
+  let e;
+  try { ({ efforts: [e] } = await read('/health/efforts')); } catch { return; }
+  if (!section.isConnected || !e) return;
+  const text = DIRECTIONS[e.direction]?.(Math.abs(Math.round(e.change_bpm)))
+    ?? `A lower heart rate at the same speed and incline means better fitness. The direction shows after 6 times, ${6 - e.times} to go.`;
+  section.innerHTML = `
+    <section class="card mb-16">
+      <div class="card-head">
+        <span class="card-title">Heart rate trend</span>
+        <span class="section-meta">${escapeHtml(e.exercise)}, ${e.minutes} min</span>
+      </div>
+      <div class="card-big-number">${e.heart_rate.at(-1).avg_bpm} <small>bpm last time</small></div>
+      ${lineChart(e.heart_rate.map((x) => ({ label: formatShortDate(x.date), value: x.avg_bpm })), { unit: 'bpm', height: 130, decimals: 0, minRange: 12 })}
+      <p class="card-text">${text}</p>
+    </section>`;
 }
 
 // Heart rate and calories under the numbers of a finished workout

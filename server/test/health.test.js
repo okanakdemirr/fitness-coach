@@ -17,7 +17,7 @@ import { readSets } from '../src/garmin/fit.js';
 import { planFile } from '../src/garmin/plan.js';
 import { deflateRawSync } from 'node:zlib';
 import { addDays } from '../src/health/health.js';
-import { agreement, compare, median, performance, rankCorrelation, regularity, trend, usualRange } from '../src/health/analysis.js';
+import { agreement, compare, median, performance, rankCorrelation, regularity, sameEffort, trend, usualRange } from '../src/health/analysis.js';
 
 const KEY = `key-${'a'.repeat(40)}`;
 const OTHER_KEY = `key-${'b'.repeat(40)}`;
@@ -396,6 +396,8 @@ test('insights: nights around training, workouts against sleep, heart rate at th
   assert.deepEqual(data.performance_and_recovery.relations.map((r) => [r.workouts, r.relation]), [[13, 'none_seen'], [13, 'none_seen'], [13, 'none_seen']]);
   const [walk] = data.fitness.same_effort;
   assert.deepEqual([walk.times, walk.heart_rate[0].avg_bpm, walk.direction], [6, 70, 'steady']);
+  assert.deepEqual((await (await app())('/health/efforts')).efforts, data.fitness.same_effort);
+  assert.deepEqual((await (await app('ben'))('/health/efforts')).efforts, []);
   assert.deepEqual((await call('get_sleep')).data.regularity, { nights: 7, bedtime: { median_time: '23:30', usual_shift_min: 0 }, wake_time: { median_time: '07:00', usual_shift_min: 0 } });
   // Without the heart category nothing is measured or kept
   await health.connect(id, { categories: ['sleep'], keyExpires: '2030-01-01' });
@@ -495,6 +497,15 @@ test('the heart rate during each exercise, only for its owner and with permissio
   }
 });
 
+test('the same timed work is compared until its numbers in the plan change', () => {
+  const session = (date, note) => ({ date, exercises: [{ name: 'Walk', note }] });
+  const bpm = [150, 148, 146, 140, 139, 138];
+  const efforts = [{ date: '2030-01-01', exercise: 'Walk', minutes: 10, avg_bpm: 120 }, ...bpm.map((b, i) => ({ date: `2030-01-0${i + 2}`, exercise: 'Walk', minutes: 10, avg_bpm: b }))];
+  const [now, before] = sameEffort(efforts, [session('2030-01-01', '4% at 5 km/h'), ...bpm.map((_, i) => session(`2030-01-0${i + 2}`, i ? '6%, 5 km/h' : 'Walk at 6% and 5 km/h'))]);
+  assert.deepEqual([now.times, now.change_bpm, now.direction], [6, -9, 'lower_heart_rate']);
+  assert.deepEqual([before.times, before.direction], [1, 'unknown']);
+});
+
 const importedFiles = () => garmin.requests.filter((r) => r.includes('download-service')).length;
 test('a workout started from the FitCoach app on the watch comes back under its own names', async () => {
   const id = users.ana;
@@ -528,6 +539,8 @@ test('a workout started from the FitCoach app on the watch comes back under its 
     await health.poll(importWorkouts);
     await health.poll(importWorkouts);
     assert.deepEqual(store.history(5).map((s) => [s.id, s.name]), [['watch-987', 'From FitCoach']]);
+    // The end of the timed sets is kept, to follow the heart rate of the walk
+    assert.deepEqual(store.timedSets(TODAY, TODAY).map((t) => [t.exercise, t.seconds, t.at]), [['Isınma', 300, (631065600 + 1100000000 + 300) * 1000], ['Eğimli yürüyüş', 600, (631065600 + 1100000000 + 600) * 1000]]);
     assert.deepEqual(pushed.map((p) => [p.title, p.body]), [['⌚ From FitCoach geçmişe eklendi', 'Saatinden 5 set geldi.']]);
 
     // Deleted by the user: it does not come back by itself

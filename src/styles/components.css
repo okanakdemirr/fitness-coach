@@ -179,6 +179,13 @@ a.card:active,
   letter-spacing: 0;
 }
 
+.card-text {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
 .list-card {
   background: var(--bg-secondary);
   border-radius: var(--radius);

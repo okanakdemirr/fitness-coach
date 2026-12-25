@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { createLinkToken, trainingStore } from './db.js';
 import { isPushEndpoint } from './push.js';
 import { createImporter } from './health/workouts.js';
+import { addDays } from './health/health.js';
+import { effortsOf, sameEffort } from './health/analysis.js';
 
 export const cors = (origins) => (req, res, next) => {
   const { origin } = req.headers;
@@ -143,6 +145,14 @@ export function createApi(db, notifier, health, publicUrl, importWorkouts) {
       const from = importer(req);
       if (!from) throw Object.assign(new Error('No watch is connected.'), { readable: true });
       return from[save ? 'add' : 'read'](activity_id);
+    }));
+    // The heart rate of the same timed work over the last year, from what is already stored
+    api.get('/health/efforts', readable((req) => {
+      const watch = health.reader(req.device.userId);
+      if (!watch?.allows('heart')) return { efforts: [] };
+      const store = trainingStore(db, req.device.userId);
+      const { date } = store.today();
+      return { efforts: sameEffort(effortsOf(watch.days(addDays(date, -364), date)), store.history(1000), 30) };
     }));
     api.get('/health/during/:id/exercises', readable(async (req) => ({ exercises: await importer(req)?.exercises(req.params.id) ?? [] })));
     api.get('/health/during/:id', readable(async (req) => ({ watch: await importer(req)?.during(req.params.id) ?? null })));

@@ -14,8 +14,8 @@ import { createWatch } from './watch.js';
 
 const ICON = fileURLToPath(new URL('../dist/icon.png', import.meta.url));
 
-export function createApp(db, publicUrl, { appOrigins = [], vapid, send, health: healthOptions } = {}) {
-  const notifier = createNotifier(db, { vapid, contact: publicUrl, send });
+export function createApp(db, publicUrl, { appOrigins = [], trustProxy = 'loopback', vapid, send, health: healthOptions } = {}) {
+  const notifier = createNotifier(db, { vapid, contact: publicUrl.replace(/^http:/, 'https:'), send });
   const health = healthOptions && createHealth(db, healthOptions); // left out: no health data at all
   const importWorkouts = health && createAutoImport(db, health, notifier);
   const issuerUrl = new URL(publicUrl);
@@ -23,7 +23,7 @@ export function createApp(db, publicUrl, { appOrigins = [], vapid, send, health:
   const auth = createAuth(db, resourceUrl);
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', 'loopback'); // Tailscale Funnel connects from loopback and sets X-Forwarded-For
+  app.set('trust proxy', trustProxy); // Whose X-Forwarded-For to believe. Tailscale Funnel connects from loopback
 
   app.use((req, res, next) => {
     const start = Date.now();

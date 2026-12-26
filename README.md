@@ -71,21 +71,40 @@ Pull requests run the tests. Pushing to `main` runs them again and, when they pa
 
 ## Server (optional)
 
-The server needs Node.js 24 or newer, and a public HTTPS address that forwards to its port (8095 by default).
+You need [Docker](https://docs.docker.com/get-docker/) and an HTTPS address that ChatGPT, Claude and your phone can reach.
 
 ```bash
-cd server
-npm install
-npm test                               # also builds the workout card shown in chat
-mkdir -p data
-node src/cli.js add-user <username>    # prints the password once
-PUBLIC_URL=https://your-server.example APP_ORIGINS=https://your-app.example npm start
+git clone https://github.com/okanakdemirr/fitness-coach.git
+cd fitness-coach
+mkdir data
+cp settings.conf.example settings.conf          # then set PUBLIC_URL and TIMEZONE in it
+docker compose up -d --build
+docker compose exec coach coach add-user <username>    # prints the password once
 ```
 
-- **App:** build it with `VITE_API_URL=https://your-server.example`, then sign in under Settings.
-- **ChatGPT or Claude:** add `https://your-server.example/mcp` as a custom connector and sign in.
+The server listens on `127.0.0.1:8095`, so point your HTTPS proxy or tunnel there. With [Tailscale](https://tailscale.com/kb/1223/funnel), `tailscale funnel --bg 8095` does it and prints the address for `PUBLIC_URL`. After changing a setting, run `docker compose up -d` again. Every setting is explained in [`settings.conf.example`](settings.conf.example).
 
-To change a password, or if you forget it, run `PUBLIC_URL=https://your-server.example node src/cli.js reset-link` on the server. It prints a link that works once, for 15 minutes.
+- **App:** open [the app](https://okanakdemirr.github.io/fitness-coach/), then sign in under Settings with your server's address.
+- **ChatGPT or Claude:** add `https://your-server.example/mcp` as a custom connector and sign in.
+- **New password:** `docker compose exec coach coach reset-link` prints a link that works once, for 15 minutes.
+- **Update:** `git pull && docker compose up -d --build`. Everything worth keeping is in `data/`: the database, the keys and 30 daily backups. Keep a copy of that folder somewhere else too.
+
+<details>
+<summary>Without Docker</summary>
+
+With Node.js 24 or newer:
+
+```bash
+cp settings.conf.example settings.conf    # then set PUBLIC_URL and TIMEZONE in it
+cd server
+npm ci
+npm run build                             # the workout card shown in chat
+mkdir -p data
+node --env-file=../settings.conf src/cli.js add-user <username>
+node --env-file=../settings.conf src/index.js
+```
+
+</details>
 
 To connect a Garmin watch, sign in to the app and open Settings > Watch. You need a personal API key from Garmin Connect. It is meant for your own data only, so everyone should run their own server. FitCoach only reads from Garmin. The optional watch app in `watch/` opens your plans in the watch's own strength activity; build it with the Connect IQ SDK and link it in the same settings. The watch face in `watchface/` shows your next workout and weekly goal next to the time, heart rate, steps and calories. Health data is encrypted with keys in `data/health-keys`, which are not part of the database: copying the database alone does not copy readable health data.
 

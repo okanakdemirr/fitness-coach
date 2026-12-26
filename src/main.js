@@ -18,7 +18,7 @@ import { initFloatingTimer } from './floatingTimer.js';
 import { store } from './store.js';
 import { initDemo } from './demo.js';
 import { isDemo } from './storage.js';
-import { initSync } from './sync.js';
+import { initSync, keepOldServer } from './sync.js';
 import { refreshPush } from './push.js';
 import { showToast } from './utils.js';
 
@@ -46,6 +46,7 @@ route('/reminders', remindersPage);
 route('/notes', notesPage);
 
 // Start the router
+keepOldServer();
 startRouter();
 
 // Signal to the self-healing script that JS loaded and rendered successfully

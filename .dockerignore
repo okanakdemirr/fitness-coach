@@ -1,0 +1,8 @@
+# Only what the image needs; never local data or settings
+*
+!public/pwa-512x512.png
+!server
+server/node_modules
+server/dist
+server/data
+server/test

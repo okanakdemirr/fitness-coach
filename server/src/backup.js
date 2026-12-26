@@ -1,4 +1,5 @@
 // Writes a consistent copy of the live database to data/backups and keeps the newest 30.
+// --once-a-day: does nothing when today's copy exists
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -9,6 +10,7 @@ const dir = join(dirname(file), 'backups');
 mkdirSync(dir, { recursive: true, mode: 0o700 });
 
 const target = join(dir, `fitcoach-${new Date().toISOString().slice(0, 10)}.db`);
+if (process.argv.includes('--once-a-day') && existsSync(target)) process.exit();
 const part = `${target}.part`;
 rmSync(part, { force: true });
 const db = new DatabaseSync(file);

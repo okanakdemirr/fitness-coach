@@ -28,6 +28,14 @@ jobs:
         run: npm test
         working-directory: server
 
+  docker:
+    name: Docker setup
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: server/test/docker.sh
+
   app:
     name: App build
     if: github.event_name == 'pull_request'

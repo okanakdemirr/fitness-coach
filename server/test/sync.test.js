@@ -40,7 +40,7 @@ const devices = {};
 const on = (name) => { globalThis.localStorage = devices[name] ??= memory(); };
 const login = async (name, user = 'ana', opts) => {
   on(name);
-  assert.equal(await sync.startSession(await sync.signIn(user, `${user}-password`), opts), true);
+  assert.equal(await sync.startSession(await sync.signIn(user, `${user}-password`, 'https://fitcoach.test'), opts), true);
 };
 const settle = async (name) => { on(name); for (let i = 0; i < 3; i++) assert.equal(await sync.syncNow(), true); };
 const setOf = (ex, i) => store.getActiveWorkout().exercises[ex].sets[i];
@@ -328,4 +328,36 @@ test('a workout note set in chat reaches the app, and an edit there reaches chat
   store.saveTemplate({ ...t, notes: '' });
   await settle('home');
   assert.ok(!chat.getWorkout(p.name).notes);
+});
+
+test('each device talks to the server it signed in to', async () => {
+  for (const [typed, origin] of [
+    ['fit.example.com', 'https://fit.example.com'], [' https://Fit.example.com/mcp ', 'https://fit.example.com'],
+    ['fit.example.com:8443', 'https://fit.example.com:8443'], ['localhost:8095', 'http://localhost:8095'],
+    ['http://fit.example.com', null], ['http://localhost.evil.example', null], ['https://me:secret@fit.example.com', null], ['javascript:alert(1)', null], ['', null]
+  ]) assert.equal(sync.parseServer(typed), origin, typed);
+
+  on('new visitor');
+  sync.keepOldServer();
+  assert.equal(sync.serverUrl(), '');
+
+  // Signed in before the app knew about addresses
+  on('old phone');
+  store.set('account', { token: 'secret', user: { id: 'x', username: 'ana' } });
+  sync.keepOldServer();
+  const old = sync.serverUrl();
+  assert.match(old, /^https:/);
+
+  const seen = [];
+  const fetch = globalThis.fetch;
+  globalThis.fetch = async (url, o) => { seen.push([url, o.headers.authorization]); return Response.json({ hello: 1 }); };
+  try {
+    await sync.api('/sync');
+    await assert.rejects(sync.signIn('ana', 'x', 'https://other.example'), { status: 404 });
+  } finally { globalThis.fetch = fetch; }
+  assert.deepEqual(seen, [[`${old}/api/sync`, 'Bearer secret'], ['https://other.example/api/login', undefined]]);
+  assert.equal(sync.serverUrl(), old); // a failed sign-in changes nothing
+
+  await login('own server');
+  assert.equal(sync.serverUrl(), 'https://fitcoach.test');
 });

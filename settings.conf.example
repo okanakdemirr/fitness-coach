@@ -1,0 +1,28 @@
+# Copy this file to settings.conf and fill it in. Restart the server after a change.
+
+# Required. The https:// address people and assistants reach this server at, without a path.
+# Changing it later means connecting ChatGPT and Claude again.
+PUBLIC_URL=
+
+# Where the phone app is opened from. Keep this to use the published app;
+# separate several addresses with commas. Without a path.
+APP_ORIGINS=https://okanakdemirr.github.io
+
+# Time zone of new users, for reminders and for what counts as today. For example Europe/Berlin.
+TIMEZONE=UTC
+
+# --- You rarely need the rest. Docker already sets it. ---
+
+# Address and port the server listens on (127.0.0.1 and 8095 without Docker)
+#HOST=127.0.0.1
+#PORT=8095
+
+# Whose X-Forwarded-For header to believe, so the sign-in limit counts real visitors.
+# "loopback" is a proxy on this machine, "uniquelocal" one on a private network such as Docker's.
+#TRUST_PROXY=loopback
+
+# The database. Keys and backups are kept in the same folder.
+#DB_FILE=data/fitcoach.db
+
+# "on" copies the database to the backups folder once a day and keeps 30 copies
+#DAILY_BACKUP=on

@@ -300,6 +300,43 @@ test('a reminder is sent once, at its local time, on its days', async () => {
   assert.equal(pushed.length, 2);
 });
 
+test('the workout-day reminder syncs, and neither an older app nor an invalid value changes it', async () => {
+  await login('home');
+  await settle('home');
+  assert.deepEqual(store.getWorkoutReminder(), { enabled: true, time: '08:00' });
+  assert.equal(chat.getRecord('workoutReminder:daily'), undefined); // the server uses the same default
+  store.updateWorkoutReminder({ enabled: false, time: '07:15' });
+  await settle('home');
+  assert.deepEqual(chat.getRecord('workoutReminder:daily'), { enabled: false, time: '07:15' });
+
+  // The previous app version saw the record but could not store it, then was updated
+  await login('updated');
+  await settle('updated');
+  const state = store.get('sync');
+  store.set('sync', { ...state, kinds: 'weight,exercise,reminder,note', records: { ...state.records, 'workoutReminder:daily': 'unknown' } });
+  store.remove('workoutReminder');
+  store.updateSettings({ weeklyGoal: 3 });
+  await settle('updated');
+  assert.deepEqual(store.getWorkoutReminder(), { enabled: false, time: '07:15' });
+  assert.deepEqual(chat.getRecord('workoutReminder:daily'), { enabled: false, time: '07:15' });
+
+  store.updateWorkoutReminder({ enabled: true, time: '7:15' }); // refused by the server
+  await settle('updated');
+  assert.equal(chat.getRecord('workoutReminder:daily').enabled, false);
+  store.updateWorkoutReminder({ time: '06:45' });
+  await settle('updated');
+  await settle('home');
+  assert.deepEqual(store.getWorkoutReminder(), { enabled: true, time: '06:45' });
+
+  // A backup holds it, and clearing the data brings the default back
+  const backup = store.exportData();
+  store.set('workoutReminder', []);
+  await settle('home');
+  assert.equal(chat.getRecord('workoutReminder:daily'), undefined);
+  store.importData({ ...backup, workouts: store.getWorkouts() });
+  assert.deepEqual(store.getWorkoutReminder(), { enabled: true, time: '06:45' });
+});
+
 test('coach notes sync both ways, and reach a device whose old version skipped them', async () => {
   await login('home');
   await settle('home');

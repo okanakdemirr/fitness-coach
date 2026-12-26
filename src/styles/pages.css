@@ -1366,6 +1366,19 @@
   margin-top: 1px;
 }
 
+.settings-item-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.settings-item-controls .input {
+  width: auto;
+  min-height: 40px;
+  padding: 6px 10px;
+}
+
 .settings-item .segmented {
   flex-shrink: 0;
 }

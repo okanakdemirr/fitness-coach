@@ -192,6 +192,14 @@ export const RECORD_KINDS = {
     toServer: r => ({ title: r.title, ...(r.body && { body: r.body }), time: r.time, weekdays: r.weekdays, enabled: r.enabled !== false }),
     fromServer: (d, id) => ({ id, title: d.title, body: d.body || '', time: d.time, weekdays: d.weekdays, enabled: d.enabled !== false })
   },
+  // The morning reminder on workout days: a list of at most one, empty until it is changed.
+  // Not part of the settings record, which an older app version would send back without it.
+  workoutReminder: {
+    list: 'workoutReminder',
+    key: () => 'daily',
+    toServer: r => ({ enabled: r.enabled, time: r.time }),
+    fromServer: d => ({ enabled: d.enabled, time: d.time })
+  },
   note: {
     list: 'coachNotes',
     key: n => n.id,

@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import * as webpush from 'web-push';
 import { localTime, trainingStore } from './db.js';
+import { WORKOUT_REMINDER } from './workoutReminder.js';
 
 export function loadVapid(file) {
   if (!existsSync(file)) writeFileSync(file, JSON.stringify(webpush.generateVAPIDKeys()), { mode: 0o600 });
@@ -23,7 +24,8 @@ const TEXT = {
     timed: (name) => `✅ ${name} tamam`, rest: (s) => `${s} sn dinlen.`, then: (name) => `Sırada: ${name}.`,
     before: 'Geçen sefer', cheers: ['Hadi başla!', 'Yaparsın!', 'Güçlü kal!'],
     done: '🏁 Tüm setler tamam!', doneBody: 'Harika iş. Kaydetmek için antrenmanı bitir.',
-    added: (name) => `⌚ ${name} geçmişe eklendi`, addedBody: (sets, open) => `Saatinden ${sets} set geldi.${open ? ` ${open} sette tekrar eksik, geçmişten tamamlayabilirsin.` : ''}`
+    added: (name) => `⌚ ${name} geçmişe eklendi`, addedBody: (sets, open) => `Saatinden ${sets} set geldi.${open ? ` ${open} sette tekrar eksik, geçmişten tamamlayabilirsin.` : ''}`,
+    today: (names) => `🏋️ Bugün: ${names.join(', ')}`, todayBody: (n) => `${n} hareket seni bekliyor.`
   },
   en: {
     test: '🔔 Notifications are on', testBody: 'You will hear from me like this when a rest ends.',
@@ -31,7 +33,8 @@ const TEXT = {
     timed: (name) => `✅ ${name} done`, rest: (s) => `Rest ${s} s.`, then: (name) => `Next up: ${name}.`,
     before: 'Last time', cheers: ["Let's go!", "You've got this!", 'Stay strong!'],
     done: '🏁 All sets done!', doneBody: 'Great work. Finish the workout to save it.',
-    added: (name) => `⌚ ${name} added to your history`, addedBody: (sets, open) => `${sets} sets came from your watch.${open ? ` ${open} without reps, which you can fill in there.` : ''}`
+    added: (name) => `⌚ ${name} added to your history`, addedBody: (sets, open) => `${sets} sets came from your watch.${open ? ` ${open} without reps, which you can fill in there.` : ''}`,
+    today: (names) => `🏋️ Today: ${names.join(', ')}`, todayBody: (n) => n === 1 ? '1 exercise is waiting for you.' : `${n} exercises are waiting for you.`
   }
 };
 
@@ -143,21 +146,51 @@ export function createNotifier(db, { vapid, contact, send }) {
     }));
   }
 
-  // Meal and other daily reminders. A slot is remembered in the database, so a restart never repeats one;
-  // the two minutes of slack cover a restart at the wrong moment.
+  // The local minute that matches `time`, if it was reached just now; the two minutes of slack cover a restart at the wrong moment
+  const reached = (timezone, time, now) => [0, 1, 2].map((m) => localTime(timezone, new Date(now - m * 60000))).find((t) => t.time === time);
+  // True the first time only. A slot is remembered in the database, so a restart never repeats one.
+  const claim = (userId, id, slot) => db.prepare(`INSERT INTO reminders_sent (user_id, id, slot) VALUES (?,?,?)
+    ON CONFLICT (user_id, id) DO UPDATE SET slot = excluded.slot WHERE slot <> excluded.slot`).run(userId, id, slot).changes > 0;
+
+  // One person's unreadable data must not stop the reminders of others
+  function eachSafely(rows, work) {
+    for (const row of rows) {
+      try { work(row); } catch (e) { console.error('reminder failed:', e.message); }
+    }
+  }
+
   function remind(now = new Date()) {
+    // Meal and other daily reminders
     const rows = db.prepare(`SELECT r.user_id, r.id, r.data, u.timezone FROM records r JOIN users u ON u.id = r.user_id
       WHERE r.id LIKE 'reminder:%' AND NOT r.deleted`).all();
-    for (const row of rows) {
+    eachSafely(rows, (row) => {
       const { title, body, time, weekdays, enabled } = JSON.parse(row.data);
-      if (!enabled) continue;
-      const due = [0, 1, 2].map((m) => localTime(row.timezone, new Date(now - m * 60000))).find((t) => t.time === time && weekdays.includes(t.weekday));
-      if (!due) continue;
-      const slot = `${due.date} ${time}`;
-      const fresh = db.prepare(`INSERT INTO reminders_sent (user_id, id, slot) VALUES (?,?,?)
-        ON CONFLICT (user_id, id) DO UPDATE SET slot = excluded.slot WHERE slot <> excluded.slot`).run(row.user_id, row.id, slot).changes;
-      if (fresh) notify(row.user_id, () => ({ title, body, tag: row.id, url: '#/' }), 1800).catch((e) => console.error('push failed:', e.message));
-    }
+      if (!enabled) return;
+      const due = reached(row.timezone, time, now);
+      if (!due || !weekdays.includes(due.weekday)) return;
+      if (claim(row.user_id, row.id, `${due.date} ${time}`)) notify(row.user_id, () => ({ title, body, tag: row.id, url: '#/' }), 1800).catch((e) => console.error('push failed:', e.message));
+    });
+    // Only people with a device to notify
+    eachSafely(db.prepare('SELECT id, timezone FROM users WHERE id IN (SELECT user_id FROM push_subs)').all(), (user) => remindWorkout(user, now));
+  }
+
+  // The morning of a day with a planned workout. Shown on the lock screen, so only names and a count.
+  function remindWorkout({ id: userId, timezone }, now) {
+    const id = 'workoutReminder:daily';
+    const store = trainingStore(db, userId);
+    const { enabled, time } = { ...WORKOUT_REMINDER, ...store.getRecord(id) };
+    const today = enabled && reached(timezone, time, now);
+    if (!today) return;
+    // One left open for half a day was forgotten, not in progress
+    const session = store.activeSession();
+    if (session && now - Date.parse(session.started_at) < 12 * 3600 * 1000) return;
+    const done = new Set(store.history(20).filter((s) => s.date === today.date).map((s) => s.workout_id));
+    const due = store.listWorkouts().filter((w) => w.weekdays?.includes(today.weekday) && !done.has(w.id));
+    // The slot is the day alone, so another time chosen later that day does not send a second one
+    if (!due.length || !claim(userId, id, today.date)) return;
+    const count = due.reduce((sum, w) => sum + w.exercises.length, 0);
+    notify(userId, (t) => ({ title: t.today(due.map((w) => w.name)), body: count ? t.todayBody(count) : '', tag: 'workout-day', url: '#/' }), 4 * 3600)
+      .catch((e) => console.error('push failed:', e.message));
   }
 
   return {

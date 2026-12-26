@@ -2,7 +2,7 @@ import { store } from '../store.js';
 import { isDemo } from '../storage.js';
 import { showToast, confirmDialog, escapeHtml, todayStr, showModal } from '../utils.js';
 import { applyTheme } from '../theme.js';
-import { account, api, belongsToOther, isSignedIn, parseServer, serverUrl, signIn, signOut, startSession, syncStatus } from '../sync.js';
+import { account, api, belongsToOther, isSignedIn, parseServer, serverUrl, signIn, signOut, startSession, syncNow, syncStatus } from '../sync.js';
 import { renderHealthConnection } from '../healthConnection.js';
 import { disablePush, enablePush, pushEnabled, pushSupported } from '../push.js';
 
@@ -327,6 +327,7 @@ function renderAccount(container) {
   const pushHint = pushSupported()
     ? 'Rest ends and reminders, even with the phone locked'
     : 'Add FitCoach to your Home Screen to use notifications';
+  const daily = store.getWorkoutReminder();
   group.innerHTML = `
     <div class="settings-item">
       <div class="settings-item-text">
@@ -345,6 +346,19 @@ function renderAccount(container) {
         <input type="checkbox" id="toggle-push" ${pushEnabled() ? 'checked' : ''} ${pushSupported() ? '' : 'disabled'} aria-label="Notifications">
         <span class="toggle-slider"></span>
       </label>
+    </div>
+    <div class="settings-item">
+      <div class="settings-item-text">
+        <div class="settings-item-label">Workout days</div>
+        <div class="settings-item-desc">${pushEnabled() ? 'A reminder when a plan is due' : 'Turn on notifications to be reminded on this device'}</div>
+      </div>
+      <div class="settings-item-controls">
+        <input type="time" class="input tabular ${daily.enabled ? '' : 'hidden'}" id="workout-reminder-time" value="${escapeHtml(daily.time)}" aria-label="Reminder time on workout days" required>
+        <label class="toggle">
+          <input type="checkbox" id="toggle-workout-reminder" ${daily.enabled ? 'checked' : ''} aria-label="Reminder on workout days">
+          <span class="toggle-slider"></span>
+        </label>
+      </div>
     </div>
     <a class="settings-item clickable" href="#/reminders">
       <div class="settings-item-text">
@@ -386,6 +400,21 @@ function renderAccount(container) {
       showToast('Couldn\'t change notifications. Try again.', 'error');
     }
     renderAccount(container);
+  });
+
+  const reminderTime = group.querySelector('#workout-reminder-time');
+  group.querySelector('#toggle-workout-reminder').addEventListener('change', (e) => {
+    store.updateWorkoutReminder({ enabled: e.target.checked });
+    reminderTime.classList.toggle('hidden', !e.target.checked);
+    syncNow();
+  });
+  // Saved at once, sent when the picker closes
+  reminderTime.addEventListener('change', () => {
+    if (reminderTime.value) store.updateWorkoutReminder({ time: reminderTime.value });
+  });
+  reminderTime.addEventListener('blur', () => {
+    reminderTime.value = store.getWorkoutReminder().time; // a cleared field keeps the last time
+    syncNow();
   });
 
   group.querySelector('#push-test')?.addEventListener('click', async () => {

@@ -38,8 +38,9 @@ const session = z.union([gone, z.object({
   exercises: z.array(exercise.extend({ logged: z.array(logged).max(200).default([]), timers: z.array(timer).max(200).optional() })).max(100)
 })]);
 // "kind:key" records; the kind decides what the data must look like
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 export const reminder = z.object({
-  title: text(100).min(1), body: text(500).optional(), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  title: text(100).min(1), body: text(500).optional(), time: clock,
   weekdays: z.array(z.enum(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'])).min(1).max(7), enabled: z.boolean().default(true)
 });
 export const coachNote = z.object({ text: text(1000).trim().min(1), date: z.string().regex(/^\d{4}-\d\d-\d\d$/) });
@@ -47,6 +48,7 @@ const KINDS = {
   weight: z.object({ weight_kg: z.number().min(1).max(1000), time: text(5).optional() }),
   exercise: z.object({ name: text(200).min(1), category: text(30) }),
   reminder,
+  workoutReminder: z.object({ enabled: z.boolean(), time: clock }),
   note: coachNote,
   profile: z.object({ height_cm: z.number().min(50).max(300) }),
   settings: z.object({
@@ -54,7 +56,7 @@ const KINDS = {
     soundEnabled: z.boolean(), vibrationEnabled: z.boolean(), weeklyGoal: count(7)
   }).partial()
 };
-const recordId = z.string().max(250).regex(/^(weight:\d{4}-\d\d-\d\d|exercise:.+|reminder:.+|note:.+|profile|settings)$/);
+const recordId = z.string().max(250).regex(/^(weight:\d{4}-\d\d-\d\d|exercise:.+|reminder:.+|workoutReminder:daily|note:.+|profile|settings)$/);
 const record = z.union([z.object({ id: recordId, deleted: z.literal(true) }), z.object({ id: recordId, data: z.unknown() }).transform((r, ctx) => {
   const parsed = KINDS[r.id.split(':')[0]].safeParse(r.data);
   if (parsed.success) return { id: r.id, data: parsed.data };
